@@ -250,6 +250,87 @@ describe('music collections', () => {
         expect(open.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
     });
 
+    it('при ошибке сохранения оставляет прежнюю обложку на прежнем ?v=', async () => {
+        const superAdmin = await seedUser({ role: 'super_admin' });
+        const created = await request(app)
+            .post('/api/music/admin/collections')
+            .set(authHeader(superAdmin))
+            .send({ type: 'album', title: 'Север' });
+        const id = created.body.collection.id as string;
+        const first = await request(app)
+            .patch(`/api/music/admin/collections/${id}`)
+            .set(authHeader(superAdmin))
+            .field('title', 'Север')
+            .attach('cover', jpeg, { filename: 'cover.jpg', contentType: 'image/jpeg' });
+        expect(first.status).toBe(200);
+        expect(first.body.collection.coverVersion).toBe(1);
+        await request(app).post(`/api/music/admin/collections/${id}/publish`).set(authHeader(superAdmin));
+
+        const previous = await request(app).get(`/api/music/collections/${id}/cover?v=1`);
+        expect(previous.status).toBe(200);
+        expect(previous.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(previous.body[0]).toBe(0xff);
+        const storedBefore = await MusicCollection.findById(id);
+        expect(storedBefore?.coverKey).toBe(`music/collections/${id}/cover.jpg`);
+
+        const failedCover = Buffer.alloc(16);
+        failedCover[0] = 0x89;
+        failedCover[1] = 0x50;
+        failedCover[2] = 0x4e;
+        failedCover[3] = 0x47;
+        failedCover[8] = 5;
+        const originalSave = MusicCollection.prototype.save;
+        MusicCollection.prototype.save = function saveFails(this: { _id?: { toString(): string } }, ...args) {
+            if (String(this._id) === id) {
+                return Promise.reject(new Error('simulated save failure'));
+            }
+            return originalSave.apply(this, args);
+        } as typeof originalSave;
+        try {
+            const failed = await request(app)
+                .patch(`/api/music/admin/collections/${id}`)
+                .set(authHeader(superAdmin))
+                .field('title', 'Сломанное')
+                .attach('cover', failedCover, { filename: 'cover.png', contentType: 'image/png' });
+            expect(failed.status).toBe(500);
+        } finally {
+            MusicCollection.prototype.save = originalSave;
+        }
+
+        const stored = await MusicCollection.findById(id);
+        expect(String(stored?._id)).toBe(id);
+        expect(stored?.title).toBe('Север');
+        expect(stored?.coverVersion).toBe(1);
+        expect(stored?.coverKey).toBe(`music/collections/${id}/cover.jpg`);
+        expect(await storage.open(`music/collections/${id}/cover.2.png`)).toBeNull();
+        const still = await request(app).get(`/api/music/collections/${id}/cover?v=1`);
+        expect(still.status).toBe(200);
+        expect(still.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(still.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(Buffer.from(still.body).equals(Buffer.from(previous.body))).toBe(true);
+
+        const again = Buffer.alloc(16);
+        again[0] = 0xff;
+        again[1] = 0xd8;
+        again[2] = 0xff;
+        again[8] = 9;
+        const replaced = await request(app)
+            .patch(`/api/music/admin/collections/${id}`)
+            .set(authHeader(superAdmin))
+            .field('title', 'Север')
+            .attach('cover', again, { filename: 'cover.jpg', contentType: 'image/jpeg' });
+        expect(replaced.status).toBe(200);
+        expect(replaced.body.collection.id).toBe(id);
+        expect(replaced.body.collection.coverVersion).toBe(2);
+        const saved = await MusicCollection.findById(id);
+        expect(saved?.coverKey).toBe(`music/collections/${id}/cover.2.jpg`);
+        expect(await storage.open(`music/collections/${id}/cover.jpg`)).toBeNull();
+        const versioned = await request(app).get(`/api/music/collections/${id}/cover?v=2`);
+        expect(versioned.status).toBe(200);
+        expect(versioned.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(versioned.body[8]).toBe(9);
+    });
+
     it('кладёт новую запись в выбранный альбом', async () => {
         const superAdmin = await seedUser({ role: 'super_admin' });
         const album = await request(app)
