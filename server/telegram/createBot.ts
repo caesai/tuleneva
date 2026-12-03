@@ -9,6 +9,7 @@ import User from '../models/User';
 import Rehearsal from '../models/Rehearsal';
 import { isAdminLike } from '../auth/roleHelpers';
 import { loadNormalizedDayHours, normalizeHoursData } from '../booking/createBooking';
+import { loadClosedDay } from '../booking/closedDays';
 import {
     formatDayBookings,
     formatFreeSlots,
@@ -25,6 +26,30 @@ import {
 const loadHoursForDate = async (dateDdMmYyyy) => {
     const day = await loadNormalizedDayHours(dateDdMmYyyy);
     return day.valid ? day.hours : [];
+};
+
+/**
+ * Текст занятости дня для /today и /tomorrow.
+ * Закрытие читается отдельно от броней: пустой закрытый день не «свободен».
+ * @param dateDdMmYyyy Дата DD/MM/YYYY
+ * @param title Заголовок («Сегодня», «Завтра»)
+ * @returns Текст для чата
+ */
+const buildDayMessage = async (dateDdMmYyyy: string, title: string): Promise<string> => {
+    const hours = await loadHoursForDate(dateDdMmYyyy);
+    const closure = await loadClosedDay(dateDdMmYyyy);
+    return formatDayBookings(dateDdMmYyyy, hours, title, closure);
+};
+
+/**
+ * Текст /free. В закрытый день часы не перечисляются как свободные.
+ * @param dateDdMmYyyy Дата DD/MM/YYYY
+ * @returns Текст для чата
+ */
+const buildFreeMessage = async (dateDdMmYyyy: string): Promise<string> => {
+    const hours = await loadHoursForDate(dateDdMmYyyy);
+    const closure = await loadClosedDay(dateDdMmYyyy);
+    return formatFreeSlots(dateDdMmYyyy, hours, closure);
 };
 
 /** Сколько ближайших дней пользователя отдаёт /my. */
@@ -222,8 +247,7 @@ const createBot = ({
         }
         try {
             const { today } = moscowTodayTomorrow();
-            const hours = await loadHoursForDate(today);
-            await replyHere(ctx, formatDayBookings(today, hours, 'Сегодня'));
+            await replyHere(ctx, await buildDayMessage(today, 'Сегодня'));
         } catch (err) {
             console.error('Bot /today failed:', err?.message || err);
             await replyHere(ctx, 'Не удалось загрузить расписание.');
@@ -236,8 +260,7 @@ const createBot = ({
         }
         try {
             const { tomorrow } = moscowTodayTomorrow();
-            const hours = await loadHoursForDate(tomorrow);
-            await replyHere(ctx, formatDayBookings(tomorrow, hours, 'Завтра'));
+            await replyHere(ctx, await buildDayMessage(tomorrow, 'Завтра'));
         } catch (err) {
             console.error('Bot /tomorrow failed:', err?.message || err);
             await replyHere(ctx, 'Не удалось загрузить расписание.');
@@ -250,8 +273,7 @@ const createBot = ({
         }
         try {
             const { today } = moscowTodayTomorrow();
-            const hours = await loadHoursForDate(today);
-            await replyHere(ctx, formatFreeSlots(today, hours));
+            await replyHere(ctx, await buildFreeMessage(today));
         } catch (err) {
             console.error('Bot /free failed:', err?.message || err);
             await replyHere(ctx, 'Не удалось загрузить расписание.');
@@ -427,6 +449,8 @@ export {
     startBotTransport,
     stopBotSafely,
     loadHoursForDate,
+    buildDayMessage,
+    buildFreeMessage,
     loadMyRehearsals,
     isAllowedChat,
     parseStudioChatIds,

@@ -145,4 +145,41 @@ describe('useTimeTableData slot visibility', () => {
 
         expect(result.current.bookedHours.some((h) => !h.username)).toBe(false);
     });
+
+    it('keeps a closed day out of the booking marks', async () => {
+        mockGetTimeTable.mockImplementation(() =>
+            jsonResponse({ result: ['15/06/2030'], closed: ['16/06/2030'] }),
+        );
+        mockGetHours.mockImplementation(() =>
+            jsonResponse({ hours: [], closed: true, note: 'ремонт' }),
+        );
+
+        const viewMonth = moment.utc('01/06/2030', 'DD/MM/YYYY');
+        const selected = moment.utc('16/06/2030', 'DD/MM/YYYY');
+        const { result } = renderHook(() => useTimeTableData(viewMonth, selected, true));
+
+        await waitFor(() => {
+            expect(result.current.dayClosed).toBe(true);
+        });
+        expect(result.current.dayNote).toBe('ремонт');
+        expect(result.current.closedDates).toEqual([16]);
+        expect(result.current.highlightedDates).toEqual([15]);
+        expect(result.current.bookedHours).toEqual([]);
+
+        mockGetHours.mockImplementation(() =>
+            jsonResponse({ hours: [], closed: false, note: '' }),
+        );
+        await act(async () => {
+            capturedOnMessage?.({
+                type: 'studio_day',
+                data: { date: '16/06/2030', closed: false, note: '' },
+                timestamp: Date.now(),
+            });
+        });
+        await waitFor(() => {
+            expect(result.current.dayClosed).toBe(false);
+        });
+        expect(result.current.closedDates).toEqual([]);
+        expect(result.current.highlightedDates).toEqual([15]);
+    });
 });

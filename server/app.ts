@@ -32,6 +32,7 @@ import {
 import { createSmtpSendMail } from './auth/mailer';
 import { safeNotify } from './notifications/telegramNotify';
 import { createBooking } from './booking/createBooking';
+import { closeStudioDay, reopenStudioDay } from './booking/closedDays';
 import { latestBandNamesByUser } from './booking/latestBandNames';
 import { createMusicRouter } from './music/musicRoutes';
 import { registerMusicHtmlRoutes } from './seo/musicHtml';
@@ -99,6 +100,7 @@ const createApp = ({
     app.set('trust proxy', resolveTrustProxy());
     const bookLimit = createPresetRateLimiter('book');
     const cancelLimit = createPresetRateLimiter('cancel');
+    const closedDayLimit = createPresetRateLimiter('closedDay');
     /**
      * Общий счётчик с POST /api/auth/providers/telegram/register:
      * legacy-алиас не удваивает бюджет.
@@ -583,8 +585,60 @@ app.delete('/api/cancel', cancelLimit, authenticateToken, verifyUserExists, asyn
 });
 
 /**
+ * @route POST /api/closed-days
+ * @description Закрывает календарный день студии целиком. Брони не отменяет.
+ * Telegram уходит только при `notify: true` и только записавшимся на этот день.
+ * @access admin / super_admin
+ * @param {string} req.body.date - Дата DD/MM/YYYY (сутки Europe/Moscow)
+ * @param {string} [req.body.note] - Короткий комментарий, до 200 символов
+ * @param {boolean} [req.body.notify] - true отправляет сообщения; иначе тишина
+ * @returns {Object} closed, date, note, affectedUsers, notified
+ */
+app.post('/api/closed-days', closedDayLimit, authenticateToken, verifyUserExists, requireAdmin, async (req, res) => {
+    const dbUser = requireDbUser(req, res);
+    if (!dbUser) return;
+
+    try {
+        const result = await closeStudioDay({
+            dbUser,
+            body: req.body,
+            notifyUser,
+            broadcastUpdate,
+        });
+        res.status(result.status).json(result.body);
+    } catch (err) {
+        console.error('An error occurred while closing a studio day:', err);
+        res.status(500).json({ error: 'An internal server error occurred.' });
+    }
+});
+
+/**
+ * @route DELETE /api/closed-days
+ * @description Снова открывает день для новых броней. Сообщения не отправляет.
+ * @access admin / super_admin
+ * @param {string} req.body.date - Дата DD/MM/YYYY
+ * @returns {Object} closed: false и date
+ */
+app.delete('/api/closed-days', closedDayLimit, authenticateToken, verifyUserExists, requireAdmin, async (req, res) => {
+    const dbUser = requireDbUser(req, res);
+    if (!dbUser) return;
+
+    try {
+        const result = await reopenStudioDay({
+            body: req.body,
+            broadcastUpdate,
+        });
+        res.status(result.status).json(result.body);
+    } catch (err) {
+        console.error('An error occurred while reopening a studio day:', err);
+        res.status(500).json({ error: 'An internal server error occurred.' });
+    }
+});
+
+/**
  * @route GET /api/timetable
- * @description Получает список дат текущего месяца, в которые есть бронирования.
+ * @description Даты месяца с бронями (`result`) и закрытые дни (`closed`).
+ * Пустой закрытый день есть только во втором списке.
  * Используется для подсветки дат в календаре.
  * @access Public, если STEALTH_MODE выключен. Иначе только пользователь из users (JWT или init data).
  * @param {string} req.query.date - Дата (DD/MM/YYYY) для определения месяца.
@@ -605,7 +659,7 @@ app.get('/api/timetable', calendarAccess, async (req, res) => {
 
 /**
  * @route GET /api/hours
- * @description Получает список забронированных часов на конкретную дату.
+ * @description Слоты дня и флаг закрытия. Закрытие не зависит от того, есть ли брони.
  * @access Public при выключенном стелсе (опциональный Bearer JWT: PII только для role !== guest).
  * В стелсе — только пользователь из users.
  * @param {string} req.query.date - Дата (DD/MM/YYYY).

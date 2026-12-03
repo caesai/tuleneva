@@ -31,6 +31,7 @@ const RATE_LIMIT_PRESETS = {
     inviteUse: { max: 40, message: 'Too many invite attempts' },
     book: { max: 30, message: 'Too many booking requests' },
     cancel: { max: 30, message: 'Too many cancellation requests' },
+    closedDay: { max: 30, message: 'Too many studio day updates' },
     musicEvents: { max: 60, message: 'Слишком много событий. Подождите немного.' },
 } as const;
 

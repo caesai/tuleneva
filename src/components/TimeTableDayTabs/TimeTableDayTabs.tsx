@@ -23,6 +23,8 @@ export interface ITimeTableDayTabsProps {
     currentUserId: string;
     isAdmin: boolean;
     isSelectedDayBeforeToday: boolean;
+    /** День закрыт: свободные слоты не бронируются. */
+    isDayClosed: boolean;
     /** Дата выбранного дня DD/MM/YYYY */
     selectedDateDdMmYyyy: string;
     onScheduleModeChange: (_event: React.SyntheticEvent, value: string) => void;
@@ -45,6 +47,7 @@ export const TimeTableDayTabs: React.FC<ITimeTableDayTabsProps> = ({
     currentUserId,
     isAdmin,
     isSelectedDayBeforeToday,
+    isDayClosed,
     selectedDateDdMmYyyy,
     onScheduleModeChange,
     onHourClick,
@@ -78,6 +81,7 @@ export const TimeTableDayTabs: React.FC<ITimeTableDayTabsProps> = ({
                         currentUserId={currentUserId}
                         isAdmin={isAdmin}
                         isSelectedDayBeforeToday={isSelectedDayBeforeToday}
+                        isDayClosed={isDayClosed}
                         selectedDateDdMmYyyy={selectedDateDdMmYyyy}
                     />
                 </TabPanel>

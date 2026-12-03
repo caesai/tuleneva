@@ -26,6 +26,13 @@ import { useTimeTableEmailAuth } from '@/hooks/useTimeTableEmailAuth.ts';
 import { studioTodayMoment } from '@/lib/studioToday.ts';
 import type { TRehearsalType } from '@/types/timetable.types';
 import { formatDdMmYyyyMoscow, isStudioDayBeforeToday } from '../../../shared/studioHours.ts';
+import { APICloseStudioDay, APIReopenStudioDay } from '@/api/timetable.api.ts';
+import { ClosedDayNotice } from '@/components/ClosedDayNotice/ClosedDayNotice.tsx';
+import {
+    closeSuccessMessage,
+    closedDayFailureMessage,
+    reopenSuccessMessage,
+} from '@/lib/closedDayCopy.ts';
 import { APP_PAGE_META, type IPageMeta } from '@/config/siteMeta.ts';
 import { canSeeStudioCalendar } from '@/auth/calendarAuth.ts';
 import { StudioClosedScreen } from '@/components/StudioClosedScreen/StudioClosedScreen.tsx';
@@ -51,6 +58,7 @@ const CLOSED_PAGE_META: IPageMeta = {
  * - Показывает временные слоты для выбранной даты, указывая забронированные и доступные часы.
  * - Позволяет авторизованным пользователям бронировать свободные часы.
  * - Позволяет авторизованным пользователям (или администраторам) отменять свои бронирования.
+ * - Администратор закрывает и открывает день целиком. Закрытый день не выглядит свободным.
  * - Обрабатывает взаимодействие с API для бронирования и отмены.
  * - Управляет состоянием выбранной даты, часов для бронирования и часов для отмены.
  * - Привязка почты и вход в админку — плавающая колонка у правого нижнего края, календарь не сдвигается.
@@ -111,8 +119,19 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
     // Хук для toast-уведомлений
     const { toasts, showToast, removeToast } = useToast();
     // Пользовательский хук для получения данных расписания (подсвеченные даты, забронированные часы)
-    const { highlightedDates, bookedHours, loading, hoursLoading, error, fetchBookedHours, refetch } =
-        useTimeTableData(viewDate, selectedDate, isOnline, showCalendar);
+    const {
+        highlightedDates,
+        closedDates,
+        dayClosed,
+        dayNote,
+        bookedHours,
+        loading,
+        hoursLoading,
+        error,
+        fetchBookedHours,
+        refetch,
+    } = useTimeTableData(viewDate, selectedDate, isOnline, showCalendar);
+    const [closurePending, setClosurePending] = useState(false);
     /** После первого полного ответа календарь остаётся на месте при смене месяца. */
     const [scheduleReady, setScheduleReady] = useState(false);
     const sawScheduleLoad = useRef(false);
@@ -224,7 +243,8 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
 
     /**
      * Обрабатывает клики по отдельным часовым слотам.
-     * Переключает выбор для бронирования или отмены в зависимости от текущего состояния и прав пользователя.
+     * Переключает выбор для бронирования или отмены.
+     * Свободный час закрытого дня не выбирается. Свою бронь снять можно.
      *
      * @param {string} hour - Строка часа (например, "14:00").
      */
@@ -238,6 +258,10 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         const isBooked = bookedHours.some(b => b.hour === hour);
         const booking = bookedHours.find(b => b.hour === hour);
         const isMyBooking = currentUserId !== '' && String(booking?.userId) === currentUserId;
+
+        if (!isBooked && dayClosed) {
+            return;
+        }
 
         if (isBooked) {
             if (isMyBooking || isAdmin) {
@@ -273,17 +297,24 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         setHoursToCancel,
     });
 
+    useEffect(() => {
+        if (dayClosed) {
+            setSelectedHours([]);
+        }
+    }, [dayClosed]);
+
     const selectedDateDdMmYyyy = selectedDate
         ? moment(selectedDate).format('DD/MM/YYYY')
         : formatDdMmYyyyMoscow(new Date());
     const isSelectedDayBeforeToday = isStudioDayBeforeToday(selectedDateDdMmYyyy);
     const hasBookedHours = bookedHours.length > 0;
     const canManageSelectedDate = canManageBookings && !isSelectedDayBeforeToday;
-    const isBookingEnabled = selectedHours.length > 0 && canManageSelectedDate;
+    const isBookingEnabled = selectedHours.length > 0 && canManageSelectedDate && !dayClosed;
     const isBookingCancelling = hoursToCancel.length > 0 && canManageSelectedDate;
     const activeTab = canManageSelectedDate && !isScheduleMode ? 'booking' : 'schedule';
 
     const getReadonlyMessage = () => {
+        if (dayClosed) return 'Студия закрыта. Новые брони не принимаются.';
         if (hasBookedHours) return null;
         if (isSelectedDayBeforeToday) return 'На выбранную дату репетиций не было.';
         if (!capabilities.canManageBookings && !user) {
@@ -291,6 +322,70 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         }
         if (isGuest) return 'Ваш аккаунт ожидает подтверждения администратора.';
         return 'Репетиций нет';
+    };
+
+    /**
+     * Закрывает выбранный день. notify true только с кнопки «Закрыть и уведомить».
+     * @param note Комментарий
+     * @param notify Подтверждение отправки в Telegram
+     */
+    const handleCloseDay = async (note: string, notify: boolean) => {
+        if (!selectedDate || !isOnline || closurePending) {
+            if (!isOnline) {
+                showToast('Нет подключения к интернету. Попробуйте позже.', 'error');
+            }
+            return;
+        }
+        setClosurePending(true);
+        try {
+            const response = await APICloseStudioDay(
+                moment(selectedDate).format('DD/MM/YYYY'),
+                note,
+                notify,
+            );
+            if (!response.ok) {
+                showToast(closedDayFailureMessage(response.status), 'error');
+                return;
+            }
+            const body = await response.json() as { notified?: number; affectedUsers?: number };
+            showToast(closeSuccessMessage(notify, body), 'success');
+            setSelectedHours([]);
+            await fetchBookedHours(selectedDate);
+            refetch();
+        } catch (err) {
+            console.error('Close day failed:', err);
+            showToast('Не удалось закрыть день.', 'error');
+        } finally {
+            setClosurePending(false);
+        }
+    };
+
+    /**
+     * Открывает выбранный день. Сообщение в Telegram не отправляется.
+     */
+    const handleReopenDay = async () => {
+        if (!selectedDate || !isOnline || closurePending) {
+            if (!isOnline) {
+                showToast('Нет подключения к интернету. Попробуйте позже.', 'error');
+            }
+            return;
+        }
+        setClosurePending(true);
+        try {
+            const response = await APIReopenStudioDay(moment(selectedDate).format('DD/MM/YYYY'));
+            if (!response.ok) {
+                showToast(closedDayFailureMessage(response.status), 'error');
+                return;
+            }
+            showToast(reopenSuccessMessage(), 'success');
+            await fetchBookedHours(selectedDate);
+            refetch();
+        } catch (err) {
+            console.error('Reopen day failed:', err);
+            showToast('Не удалось открыть день.', 'error');
+        } finally {
+            setClosurePending(false);
+        }
     };
 
     const handleScheduleModeChange = (_event: React.SyntheticEvent, value: string) => {
@@ -381,6 +476,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
                                 onMonthChange={onMonthChange}
                                 date={selectedDate}
                                 highlightedDates={highlightedDates}
+                                closedDates={closedDates}
                             />
                         </Suspense>
                         <SkeletonSlot
@@ -389,6 +485,19 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
                             skeleton={<SlotsSkeleton />}
                         >
                             <>
+                                {!hoursLoading && (
+                                    <ClosedDayNotice
+                                        key={selectedDateDdMmYyyy}
+                                        isClosed={dayClosed}
+                                        note={dayNote}
+                                        isAdmin={isAdmin}
+                                        canClose={!isSelectedDayBeforeToday}
+                                        hasBookings={hasBookedHours}
+                                        pending={closurePending}
+                                        onCloseDay={handleCloseDay}
+                                        onReopen={handleReopenDay}
+                                    />
+                                )}
                                 <Suspense fallback={<SlotsSkeleton />}>
                                     <LazyTimeTableDayTabs
                                         activeTab={activeTab}
@@ -403,6 +512,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
                                         currentUserId={currentUserId}
                                         isAdmin={isAdmin}
                                         isSelectedDayBeforeToday={isSelectedDayBeforeToday}
+                                        isDayClosed={dayClosed}
                                         selectedDateDdMmYyyy={selectedDateDdMmYyyy}
                                         onScheduleModeChange={handleScheduleModeChange}
                                         onHourClick={handleHourClick}

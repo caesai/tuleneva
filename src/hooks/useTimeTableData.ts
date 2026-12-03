@@ -8,6 +8,27 @@ import { useWebSocket, type WebSocketMessage } from './useWebSocket';
 const MAX_RETRIES = 2;
 const INITIAL_RETRY_DELAY = 1000;
 
+/**
+ * Числа месяца из подписей DD/MM/YYYY. Чужой формат пропускается.
+ * @param labels Даты с сервера
+ * @returns Дни месяца
+ */
+const toDayNumbers = (labels: unknown): number[] => {
+    if (!Array.isArray(labels)) {
+        return [];
+    }
+    return labels.flatMap((label) => {
+        if (typeof label !== 'string') {
+            return [];
+        }
+        const match = label.match(/^(\d{2})\/\d{2}\/\d{4}$/);
+        if (!match) {
+            return [];
+        }
+        return [Number(match[1])];
+    });
+};
+
 export type FetchTimetableOptions = {
     /** Не включать полноэкранный loading / не дергать календарь (повторные попытки после ошибки). */
     silent?: boolean;
@@ -24,7 +45,10 @@ export type FetchTimetableOptions = {
  * @param isOnline - Статус сетевого подключения (опционально, по умолчанию true).
  * @param enabled - false, пока календарь закрыт стелс-режимом: запросов слотов нет.
  * @returns {object} Объект, содержащий:
- * - highlightedDates: массив чисел (дней месяца), где есть бронирования.
+ * - highlightedDates: числа месяца, где есть брони.
+ * - closedDates: числа месяца, закрытые целиком. Пустой закрытый день сюда входит, в highlightedDates — нет.
+ * - dayClosed: выбранный день закрыт.
+ * - dayNote: комментарий к закрытию.
  * - bookedHours: массив объектов IHour с информацией о забронированных часах.
  * - loading: флаг загрузки.
  * - error: сообщение об ошибке или null.
@@ -39,6 +63,9 @@ export const useTimeTableData = (
     enabled: boolean = true,
 ) => {
     const [highlightedDates, setHighlightedDates] = useState<number[]>([]);
+    const [closedDates, setClosedDates] = useState<number[]>([]);
+    const [dayClosed, setDayClosed] = useState(false);
+    const [dayNote, setDayNote] = useState('');
     const [bookedHours, setBookedHours] = useState<IHour[]>([]);
     const [loading, setLoading] = useState<boolean>(true);
     const [hoursLoading, setHoursLoading] = useState<boolean>(true);
@@ -69,6 +96,41 @@ export const useTimeTableData = (
     const handleWebSocketMessage = useCallback((message: WebSocketMessage) => {
         const { type, data } = message;
         
+        if (type === 'studio_day') {
+            const wsDate = data.date;
+            if (!wsDate) {
+                return;
+            }
+            if (currentDateRef.current) {
+                const [d, m, y] = wsDate.split(/\D/);
+                const updateDay = parseInt(d, 10);
+                const updateMonth = parseInt(m, 10) - 1;
+                const updateYear = parseInt(y, 10);
+                const currentMonth = currentDateRef.current.month();
+                const currentYear = currentDateRef.current.year();
+                if (
+                    updateMonth === currentMonth
+                    && updateYear === currentYear
+                    && Number.isFinite(updateDay)
+                ) {
+                    setClosedDates((prev) => {
+                        const closed = data.closed === true;
+                        if (closed && !prev.includes(updateDay)) {
+                            return [...prev, updateDay].sort((a, b) => a - b);
+                        }
+                        if (!closed && prev.includes(updateDay)) {
+                            return prev.filter((day) => day !== updateDay);
+                        }
+                        return prev;
+                    });
+                }
+            }
+            if (selectedDateRef.current === wsDate && selectedDateMomentRef.current) {
+                void fetchBookedHoursRef.current(selectedDateMomentRef.current);
+            }
+            return;
+        }
+
         if (type === 'booking_update' || type === 'booking_cancel') {
             const wsDate = data.date; // формат DD/MM/YYYY
             const hours = data.hours ?? [];
@@ -158,6 +220,7 @@ export const useTimeTableData = (
         if (!viewMonthKey) return;
         setLoading(true);
         setHighlightedDates([]);
+        setClosedDates([]);
     }, [enabled, viewMonthKey]);
 
     /** До paint: лоадер дня и без старых слотов */
@@ -169,6 +232,8 @@ export const useTimeTableData = (
         if (!selectedDateKey) return;
         setHoursLoading(true);
         setBookedHours([]);
+        setDayClosed(false);
+        setDayNote('');
     }, [enabled, selectedDateKey]);
 
     // Основная функция загрузки данных (стабильная ссылка — без лишних эффектов при retry)
@@ -201,8 +266,10 @@ export const useTimeTableData = (
                     return dateObj.getDate();
                 });
                 setHighlightedDates(datesToHighlight);
+                setClosedDates(toDayNumbers(data.closed));
             } else {
                 setHighlightedDates([]);
+                setClosedDates([]);
             }
             setRetryCount(0);
             setError(null);
@@ -249,6 +316,8 @@ export const useTimeTableData = (
             }
             const data = await response.json();
             setBookedHours(data.hours);
+            setDayClosed(data.closed === true);
+            setDayNote(typeof data.note === 'string' ? data.note : '');
             setError(null);
         } catch (err) {
             console.error(err);
@@ -258,6 +327,8 @@ export const useTimeTableData = (
                 setError('Не получилось загрузить забронированное время.');
             }
             setBookedHours([]);
+            setDayClosed(false);
+            setDayNote('');
         } finally {
             setHoursLoading(false);
         }
@@ -308,6 +379,9 @@ export const useTimeTableData = (
 
     return {
         highlightedDates,
+        closedDates,
+        dayClosed,
+        dayNote,
         bookedHours,
         loading,
         hoursLoading,
