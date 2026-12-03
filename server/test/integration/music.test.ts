@@ -378,6 +378,7 @@ describe('music API', () => {
         expect(cover.status).toBe(200);
         expect(cover.headers['cache-control']).toBe('public, max-age=31536000, immutable');
         expect(cover.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(cover.headers['content-disposition']).toBe('inline; filename="cover.jpg"');
         expect(Buffer.from(cover.body).equals(stored)).toBe(true);
 
         const replacement = await noisyJpeg(1500, 9);

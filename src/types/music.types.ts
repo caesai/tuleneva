@@ -19,6 +19,11 @@ export interface IMusicTrack {
     audioVersion?: number;
     /** Номер байтов обложки. Нет поля — 0. */
     coverVersion?: number;
+    /**
+     * sha256 сохранённой обложки.
+     * Есть в ответе подборки. Совпадение с подборкой — плеер берёт тот же URL.
+     */
+    coverDigest?: string | null;
     publishedAt: string | null;
     /** Опубликованный альбом. В админке — альбом, даже если он ещё черновик. */
     albumId?: string | null;
@@ -40,6 +45,8 @@ export interface IMusicCollection {
     hasCover: boolean;
     /** Номер байтов обложки. Нет поля у старого ответа — 0. */
     coverVersion?: number;
+    /** sha256 обложки подборки. Есть в ответе одной подборки, в каталоге поля нет. */
+    coverDigest?: string | null;
     trackCount: number;
     publishedAt: string | null;
     status?: TMusicStatus;

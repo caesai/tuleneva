@@ -32,7 +32,8 @@
     "shared/studioHours.ts",
     "shared/roleLattice.ts",
     "shared/pageMetaHtml.ts",
-    "shared/musicListen.ts"
+    "shared/musicListen.ts",
+    "shared/coverPage.ts"
   ],
   "exclude": [
     "src/**/*.test.ts",

@@ -4,6 +4,12 @@
 import { z } from 'zod';
 import { MUSIC_EVENT_TYPES, MUSIC_STATS_DAYS } from '../musicListen';
 
+/**
+ * sha256 сохранённых байтов обложки.
+ * null — обложки нет или файл не прочитался. В каталоге поля нет.
+ */
+const CoverDigestSchema = z.string().regex(/^[a-f0-9]{64}$/).nullable();
+
 /** Запись, которую можно слушать без входа. Ключей хранилища здесь нет. */
 export const PublicMusicTrackSchema = z.object({
     id: z.string(),
@@ -18,6 +24,8 @@ export const PublicMusicTrackSchema = z.object({
     publishedAt: z.string().nullable(),
     /** Опубликованный альбом или null, если запись ещё без альбома. */
     albumId: z.string().nullable(),
+    /** Есть в ответе подборки. Совпадение с обложкой подборки — один и тот же кадр. */
+    coverDigest: CoverDigestSchema.optional(),
 }).strict();
 
 /** Карточка альбома или плейлиста без состава. */
@@ -35,6 +43,8 @@ export const PublicCollectionCardSchema = z.object({
 
 /** Опубликованная подборка и её записи по порядку. */
 export const PublicCollectionSchema = PublicCollectionCardSchema.extend({
+    /** sha256 обложки подборки или null, если кадра нет. */
+    coverDigest: CoverDigestSchema,
     tracks: z.array(PublicMusicTrackSchema),
 }).strict();
 

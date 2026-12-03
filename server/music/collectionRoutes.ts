@@ -11,7 +11,13 @@ import { replaceCollectionTracks } from './collectionMembership';
 import { COVER_MAX_BYTES } from './musicLimits';
 import { sendShareJpeg } from '../seo/shareImage';
 import { bumpMediaVersion, storedMediaVersion } from './mediaVersion';
-import { acceptUploadedCover, sendCoverThumb } from './coverImage';
+import {
+    acceptUploadedCover,
+    coverObjectDigest,
+    parseCoverPageWidth,
+    sendCoverDisplay,
+    sendCoverThumb,
+} from './coverImage';
 import { isVersionedMediaRequest, sendStoredObject } from './musicMedia';
 import {
     nextCollectionCoverKey,
@@ -104,6 +110,7 @@ const toCard = (collection: MusicCollectionDocument, trackCount: number) => ({
 const presentCollection = async (
     collection: MusicCollectionDocument,
     forAdmin: boolean,
+    digests?: { storage: ObjectStorage | null },
 ) => {
     const tracks = await loadOrderedTracks(collection.trackIds, !forAdmin);
     const albumIndex = await loadAlbumIndex();
@@ -116,8 +123,30 @@ const presentCollection = async (
             : publicAlbumId(albumIndex, String(track._id));
         return toPublicTrack(track, albumId);
     });
+    let responseTracks: Array<typeof bodyTracks[number] & { coverDigest?: string | null }> = bodyTracks;
+    let coverDigest: string | null | undefined;
+    if (digests) {
+        const [collectionDigest, trackDigests] = await Promise.all([
+            coverObjectDigest(
+                digests.storage,
+                collection.coverKey,
+                storedMediaVersion(collection.coverVersion),
+            ),
+            Promise.all(tracks.map((track) => coverObjectDigest(
+                digests.storage,
+                track.coverKey,
+                storedMediaVersion(track.coverVersion),
+            ))),
+        ]);
+        coverDigest = collectionDigest;
+        responseTracks = bodyTracks.map((card, index) => ({
+            ...card,
+            coverDigest: trackDigests[index] ?? null,
+        }));
+    }
     return {
-        ...toCard(collection, bodyTracks.length),
+        ...toCard(collection, responseTracks.length),
+        ...(digests ? { coverDigest: coverDigest ?? null } : {}),
         ...(forAdmin
             ? {
                 status: collection.status,
@@ -125,7 +154,7 @@ const presentCollection = async (
                 updatedAt: collection.updatedAt ? collection.updatedAt.toISOString() : null,
             }
             : {}),
-        tracks: bodyTracks,
+        tracks: responseTracks,
     };
 };
 
@@ -227,7 +256,9 @@ export const registerCollectionRoutes = (
             return;
         }
         const forAdmin = collection.status !== 'published' && isSuperAdmin(req.dbUser?.role);
-        res.json({ collection: await presentCollection(collection, forAdmin) });
+        res.json({
+            collection: await presentCollection(collection, forAdmin, { storage: objectStorage }),
+        });
     });
 
     /**
@@ -503,6 +534,54 @@ export const registerCollectionRoutes = (
             console.error('Collection cover thumb failed:', err);
             if (!res.headersSent) {
                 res.status(500).json({ message: 'Не удалось собрать превью.' });
+            }
+        }
+    });
+
+    /**
+     * @route GET /api/music/collections/:id/display
+     * @description WebP для героя страницы. `w` — 960 или 1200, без `w` — 960.
+     * Черновик — только super_admin. Полный `/cover` и `og.jpg` не подменяются.
+     */
+    router.get('/collections/:id/display', optionalAuthenticate, async (req, res) => {
+        const width = parseCoverPageWidth(req.query.w);
+        if (!width) {
+            res.status(400).json({ message: 'Неизвестная ширина кадра.' });
+            return;
+        }
+        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
+            res.status(404).json({ message: 'Подборка не найдена.' });
+            return;
+        }
+        const collection = visibleCollection(
+            await MusicCollection.findById(routeParam(req.params.id)),
+            req.dbUser?.role,
+        );
+        if (!collection?.coverKey) {
+            res.status(404).json({ message: 'Файл не найден.' });
+            return;
+        }
+        if (!objectStorage) {
+            rejectIfNoStorage(res);
+            return;
+        }
+        try {
+            const sent = await sendCoverDisplay(
+                req,
+                res,
+                objectStorage,
+                collection.coverKey,
+                storedMediaVersion(collection.coverVersion),
+                width,
+                collection.status === 'published',
+            );
+            if (!sent && !res.headersSent) {
+                res.status(404).json({ message: 'Файл не найден.' });
+            }
+        } catch (err) {
+            console.error('Collection cover display failed:', err);
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось собрать кадр.' });
             }
         }
     });

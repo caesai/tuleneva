@@ -16,7 +16,12 @@ import { registerCollectionRoutes } from './collectionRoutes';
 import { AUDIO_MAX_BYTES } from './musicLimits';
 import { sendShareJpeg } from '../seo/shareImage';
 import { bumpMediaVersion, storedMediaVersion } from './mediaVersion';
-import { acceptUploadedCover, sendCoverThumb } from './coverImage';
+import {
+    acceptUploadedCover,
+    parseCoverPageWidth,
+    sendCoverDisplay,
+    sendCoverThumb,
+} from './coverImage';
 import { isVersionedMediaRequest, parseRangeHeader, sendStoredObject } from './musicMedia';
 import {
     nextTrackCoverKey,
@@ -501,6 +506,22 @@ export const createMusicRouter = ({
     });
 
     /**
+     * Имя обложки в Content-Disposition.
+     * @description Раньше у записи сюда попадало имя MP3. Тип берётся из сохранённого MIME.
+     * @param contentType MIME обложки
+     * @returns Имя для inline
+     */
+    const coverDownloadName = (contentType: string): string => {
+        if (contentType === 'image/png') {
+            return 'cover.png';
+        }
+        if (contentType === 'image/webp') {
+            return 'cover.webp';
+        }
+        return 'cover.jpg';
+    };
+
+    /**
      * Отдаёт аудио или обложку, если зрителю можно знать о записи.
      * @param kind audio или cover
      */
@@ -537,6 +558,7 @@ export const createMusicRouter = ({
                 key,
                 contentType,
                 track.status === 'published',
+                kind === 'cover' ? coverDownloadName(contentType) : 'audio.mp3',
             );
         } catch (err) {
             console.error('Music media failed:', err);
@@ -596,6 +618,54 @@ export const createMusicRouter = ({
             console.error('Music cover thumb failed:', err);
             if (!res.headersSent) {
                 res.status(500).json({ message: 'Не удалось собрать превью.' });
+            }
+        }
+    });
+
+    /**
+     * @route GET /api/music/tracks/:id/display
+     * @description WebP для плеера, когда у записи свой кадр. `w` — 960 или 1200, без `w` — 960.
+     * Черновик — только super_admin.
+     */
+    router.get('/tracks/:id/display', optionalAuthenticate, async (req, res) => {
+        const width = parseCoverPageWidth(req.query.w);
+        if (!width) {
+            res.status(400).json({ message: 'Неизвестная ширина кадра.' });
+            return;
+        }
+        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
+            res.status(404).json({ message: 'Запись не найдена.' });
+            return;
+        }
+        const track = visibleTrack(
+            await MusicTrack.findById(routeParam(req.params.id)),
+            req.dbUser?.role,
+        );
+        if (!track?.coverKey) {
+            res.status(404).json({ message: 'Файл не найден.' });
+            return;
+        }
+        if (!objectStorage) {
+            rejectIfNoStorage(res);
+            return;
+        }
+        try {
+            const sent = await sendCoverDisplay(
+                req,
+                res,
+                objectStorage,
+                track.coverKey,
+                storedMediaVersion(track.coverVersion),
+                width,
+                track.status === 'published',
+            );
+            if (!sent && !res.headersSent) {
+                res.status(404).json({ message: 'Файл не найден.' });
+            }
+        } catch (err) {
+            console.error('Music cover display failed:', err);
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось собрать кадр.' });
             }
         }
     });

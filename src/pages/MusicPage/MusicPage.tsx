@@ -1,5 +1,6 @@
 /**
  * @file Каталог музыки и страница одной записи.
+ * Плеер на записи берёт лёгкий WebP, не полный JPEG. Карточки каталога остаются на /cover.
  * Синглы — опубликованные записи, которых нет ни в одном опубликованном альбоме или плейлисте.
  * Прямая ссылка и `?track=` останавливаются в конце. Переход из каталога продолжает порядок альбома.
  * Навигация — общая липкая шапка: логотип на каталоге, назад и «Поделиться» на записи.
@@ -13,6 +14,7 @@ import {
     fetchMusicCatalog,
     fetchPublishedTrack,
     trackAudioUrl,
+    trackCoverDisplayUrl,
     trackCoverUrl,
 } from '@/api/music.api.ts';
 import { TrackPlayer } from '@/components/TrackPlayer/TrackPlayer.tsx';
@@ -21,6 +23,7 @@ import { CatalogSkeleton, TrackPageSkeleton } from '@/components/Skeleton/layout
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { MUSIC_PAGE_META, toAbsoluteUrl, type IPageMeta } from '@/config/siteMeta.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
+import { useCoverDisplayWidth } from '@/music/coverDisplay.ts';
 import { captureListenSource } from '@/music/listenStats.ts';
 import type { IMusicCatalog, IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -62,6 +65,7 @@ const typeLabel = (type: IMusicCollection['type']): string => (
 export const MusicPage: React.FC = () => {
     const { trackId } = useParams();
     const navigate = useNavigate();
+    const displayWidth = useCoverDisplayWidth();
     const location = useLocation();
     const routeState = location.state as { play?: boolean; fromCatalog?: boolean } | null;
     const playOnOpen = Boolean(routeState?.play);
@@ -285,7 +289,9 @@ export const MusicPage: React.FC = () => {
                         title={track.title}
                         credits={track.credits}
                         description={track.description}
-                        coverUrl={track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : null}
+                        coverUrl={track.hasCover
+                            ? trackCoverDisplayUrl(track.id, track.coverVersion, displayWidth)
+                            : null}
                         src={trackAudioUrl(track.id, track.audioVersion)}
                         playRequest={playRequest}
                         hasPrevious={selectedIndex > 0}

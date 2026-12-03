@@ -1,5 +1,6 @@
 /**
  * @file Страница альбома или плейлиста: обложка, текст и плеер по порядку подборки.
+ * Крупный кадр — лёгкий WebP. Плеер берёт тот же адрес, если обложка записи та же.
  * Конец записи включает следующую в этом порядке и останавливается на последней.
  * Назад и «Поделиться» живут в общей липкой шапке.
  * Прослушивание и шаринг пишут анонимную статистику с меткой источника.
@@ -7,11 +8,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import {
+    collectionCoverDisplayUrl,
     collectionCoverThumbUrl,
     collectionCoverUrl,
     fetchCollection,
     trackAudioUrl,
-    trackCoverUrl,
 } from '@/api/music.api.ts';
 import { TrackPlayer } from '@/components/TrackPlayer/TrackPlayer.tsx';
 import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
@@ -19,6 +20,7 @@ import { CollectionSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { MUSIC_PAGE_META, toAbsoluteUrl, type IPageMeta } from '@/config/siteMeta.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
+import { playerCoverUrl, useCoverDisplayWidth } from '@/music/coverDisplay.ts';
 import { captureListenSource, type ListenTarget } from '@/music/listenStats.ts';
 import type { IMusicCollection } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -34,6 +36,7 @@ import css from './MusicPage.module.css';
 export const MusicCollectionPage: React.FC = () => {
     const { id } = useParams();
     const location = useLocation();
+    const displayWidth = useCoverDisplayWidth();
 
     useEffect(() => {
         captureListenSource(location.search);
@@ -197,7 +200,7 @@ export const MusicCollectionPage: React.FC = () => {
                     {collection.hasCover ? (
                         <FadeImg
                             className={css.heroCover}
-                            src={collectionCoverUrl(collection.id, collection.coverVersion)}
+                            src={collectionCoverDisplayUrl(collection.id, collection.coverVersion, displayWidth)}
                             alt={`Обложка «${collection.title}»`}
                         />
                     ) : (
@@ -225,7 +228,7 @@ export const MusicCollectionPage: React.FC = () => {
                             title={selected.title}
                             credits={selected.credits}
                             description={selected.description}
-                            coverUrl={selected.hasCover ? trackCoverUrl(selected.id, selected.coverVersion) : null}
+                            coverUrl={playerCoverUrl(selected, collection, displayWidth)}
                             src={trackAudioUrl(selected.id, selected.audioVersion)}
                             playRequest={playRequest}
                             pauseRequest={pauseRequest}

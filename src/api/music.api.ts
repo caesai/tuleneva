@@ -1,6 +1,7 @@
 /**
  * @file Каталог музыки, публикация и статистика прослушиваний.
  * Черновики и сводку пишет и читает только super_admin. События /music шлёт страница сама.
+ * Крупный кадр страницы — /display, список — /thumb, шаринг и полный файл — /cover и og.jpg.
  */
 import type {
     IMusicCatalog,
@@ -9,6 +10,10 @@ import type {
     IMusicTrack,
     TMusicCollectionType,
 } from '@/types/music.types.ts';
+import {
+    COVER_PAGE_FALLBACK_WIDTH,
+    type CoverPageWidth,
+} from '../../shared/coverPage.ts';
 
 /**
  * Заголовок Authorization без Content-Type, чтобы браузер сам выставил multipart.
@@ -120,6 +125,36 @@ export const collectionCoverUrl = (id: string, version?: number | null): string 
  */
 export const collectionCoverThumbUrl = (id: string, version?: number | null): string => (
     `/api/music/collections/${id}/thumb?${mediaVersionQuery(version)}`
+);
+
+/**
+ * Лёгкий WebP записи для плеера, когда кадр не совпал с героем.
+ * @param id Идентификатор записи
+ * @param version coverVersion. Нет поля — 0
+ * @param width 960 или 1200. Нет ширины — 960
+ * @returns Путь с версией байтов и шириной
+ */
+export const trackCoverDisplayUrl = (
+    id: string,
+    version?: number | null,
+    width: CoverPageWidth = COVER_PAGE_FALLBACK_WIDTH,
+): string => (
+    `/api/music/tracks/${id}/display?${mediaVersionQuery(version)}&w=${width}`
+);
+
+/**
+ * Лёгкий WebP альбома или плейлиста для крупного кадра на странице.
+ * @param id Идентификатор подборки
+ * @param version coverVersion. Нет поля — 0
+ * @param width 960 или 1200. Нет ширины — 960
+ * @returns Путь с версией байтов и шириной
+ */
+export const collectionCoverDisplayUrl = (
+    id: string,
+    version?: number | null,
+    width: CoverPageWidth = COVER_PAGE_FALLBACK_WIDTH,
+): string => (
+    `/api/music/collections/${id}/display?${mediaVersionQuery(version)}&w=${width}`
 );
 
 /**
