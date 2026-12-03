@@ -27,7 +27,10 @@ import { studioTodayMoment } from '@/lib/studioToday.ts';
 import type { TRehearsalType } from '@/types/timetable.types';
 import { formatDdMmYyyyMoscow, isStudioDayBeforeToday } from '../../../shared/studioHours.ts';
 import { APICloseStudioDay, APIReopenStudioDay } from '@/api/timetable.api.ts';
+import { BookingActionBar } from '@/components/BookingActionBar/BookingActionBar.tsx';
+import { ClosedDayDialog } from '@/components/ClosedDayDialog/ClosedDayDialog.tsx';
 import { ClosedDayNotice } from '@/components/ClosedDayNotice/ClosedDayNotice.tsx';
+import { ScheduleDayLock } from '@/components/ScheduleDayLock/ScheduleDayLock.tsx';
 import {
     closeSuccessMessage,
     closedDayFailureMessage,
@@ -58,10 +61,11 @@ const CLOSED_PAGE_META: IPageMeta = {
  * - Показывает временные слоты для выбранной даты, указывая забронированные и доступные часы.
  * - Позволяет авторизованным пользователям бронировать свободные часы.
  * - Позволяет авторизованным пользователям (или администраторам) отменять свои бронирования.
- * - Администратор закрывает и открывает день целиком. Закрытый день не выглядит свободным.
+ * - Администратор закрывает и открывает день целиком из замка в шапке. Подтверждение — диалог.
+ *   Закрытый день не выглядит свободным: плашка «Студия закрыта» остаётся над часами.
  * - Обрабатывает взаимодействие с API для бронирования и отмены.
  * - Управляет состоянием выбранной даты, часов для бронирования и часов для отмены.
- * - Привязка почты и вход в админку — плавающая колонка у правого нижнего края, календарь не сдвигается.
+ * - Почта, замок дня и вход в админку — в шапке. Кнопка брони закреплена у нижнего края экрана.
  * - В стелс-режиме человек без записи в users видит только «Запись по приглашению».
  *
  * @returns {JSX.Element} Отрисованный компонент TimeTablePage.
@@ -132,6 +136,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         refetch,
     } = useTimeTableData(viewDate, selectedDate, isOnline, showCalendar);
     const [closurePending, setClosurePending] = useState(false);
+    const [closureDialogOpen, setClosureDialogOpen] = useState(false);
     /** После первого полного ответа календарь остаётся на месте при смене месяца. */
     const [scheduleReady, setScheduleReady] = useState(false);
     const sawScheduleLoad = useRef(false);
@@ -226,6 +231,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         setSelectedDate(newDate);
         setSelectedHours([]);
         setHoursToCancel([]);
+        setClosureDialogOpen(false);
     };
 
     /**
@@ -239,6 +245,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         setSelectedDate(newMonth);
         setSelectedHours([]);
         setHoursToCancel([]);
+        setClosureDialogOpen(false);
     };
 
     /**
@@ -311,6 +318,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
     const canManageSelectedDate = canManageBookings && !isSelectedDayBeforeToday;
     const isBookingEnabled = selectedHours.length > 0 && canManageSelectedDate && !dayClosed;
     const isBookingCancelling = hoursToCancel.length > 0 && canManageSelectedDate;
+    const bookingMode = isBookingEnabled ? 'book' : isBookingCancelling ? 'cancel' : null;
     const activeTab = canManageSelectedDate && !isScheduleMode ? 'booking' : 'schedule';
 
     const getReadonlyMessage = () => {
@@ -349,6 +357,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
             }
             const body = await response.json() as { notified?: number; affectedUsers?: number };
             showToast(closeSuccessMessage(notify, body), 'success');
+            setClosureDialogOpen(false);
             setSelectedHours([]);
             await fetchBookedHours(selectedDate);
             refetch();
@@ -378,6 +387,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
                 return;
             }
             showToast(reopenSuccessMessage(), 'success');
+            setClosureDialogOpen(false);
             await fetchBookedHours(selectedDate);
             refetch();
         } catch (err) {
@@ -394,8 +404,10 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
 
     if (!accessReady) {
         return (
-            <div className={css.timetable}>
-                <AppHeader title="Расписание" />
+            <div className={css.timetable} data-schedule-screen="">
+                <div className={css.headerSlot}>
+                    <AppHeader title="Расписание" />
+                </div>
                 <div className={css.schedule}>
                     <SkeletonSlot pending label="Загрузка расписания" skeleton={<RouteSkeleton />} />
                 </div>
@@ -405,38 +417,49 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
 
     if (!showCalendar) {
         return (
-            <div className={css.timetable}>
+            <div className={css.timetable} data-schedule-screen="">
                 <StudioClosedScreen />
             </div>
         );
     }
 
     return (
-        <div className={css.timetable}>
-            <AppHeader title="Расписание">
-                {emailAuth.showEmailLinkForm && (
-                    <button
-                        type="button"
-                        className={css.headerButton}
-                        onClick={emailAuth.openEmailLink}
-                        aria-label="Вход в браузере"
-                        title="Вход в браузере"
-                    >
-                        <MailIcon className={css.headerIcon} />
-                    </button>
-                )}
-                {isAdmin && (
-                    <button
-                        type="button"
-                        className={css.headerButton}
-                        onClick={() => navigate('/admin')}
-                        aria-label="Админ-панель"
-                        title="Админ-панель"
-                    >
-                        <ShieldIcon className={css.headerIcon} />
-                    </button>
-                )}
-            </AppHeader>
+        <div className={css.timetable} data-schedule-screen="">
+            <div className={css.headerSlot}>
+                <AppHeader title="Расписание">
+                    {emailAuth.showEmailLinkForm && (
+                        <button
+                            type="button"
+                            className={css.headerButton}
+                            onClick={emailAuth.openEmailLink}
+                            aria-label="Вход в браузере"
+                            title="Вход в браузере"
+                        >
+                            <MailIcon className={css.headerIcon} />
+                        </button>
+                    )}
+                    <ScheduleDayLock
+                        isAdmin={isAdmin}
+                        isClosed={dayClosed}
+                        isPast={isSelectedDayBeforeToday}
+                        isDayKnown={!hoursLoading}
+                        open={closureDialogOpen}
+                        pending={closurePending}
+                        onClick={() => setClosureDialogOpen(true)}
+                    />
+                    {isAdmin && (
+                        <button
+                            type="button"
+                            className={css.headerButton}
+                            onClick={() => navigate('/admin')}
+                            aria-label="Админ-панель"
+                            title="Админ-панель"
+                        >
+                            <ShieldIcon className={css.headerIcon} />
+                        </button>
+                    )}
+                </AppHeader>
+            </div>
 
             <ToastContainer toasts={toasts} onRemove={removeToast} />
 
@@ -462,14 +485,26 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
 
             <TimeTableEmailDialogs auth={emailAuth} />
 
-            <div className={css.schedule}>
-            <div className={css.card}>
-                <SkeletonSlot
-                    pending={!scheduleReady}
-                    label="Загрузка расписания"
-                    skeleton={<CalendarSkeleton />}
-                >
-                    <>
+            {isAdmin && (
+                <ClosedDayDialog
+                    key={selectedDateDdMmYyyy}
+                    open={closureDialogOpen}
+                    isClosed={dayClosed}
+                    hasBookings={hasBookedHours}
+                    pending={closurePending}
+                    onDismiss={() => setClosureDialogOpen(false)}
+                    onCloseDay={handleCloseDay}
+                    onReopen={handleReopenDay}
+                />
+            )}
+
+            <div className={bookingMode ? `${css.schedule} ${css.scheduleWithDock}` : css.schedule}>
+                <div className={css.calendarPane}>
+                    <SkeletonSlot
+                        pending={!scheduleReady}
+                        label="Загрузка расписания"
+                        skeleton={<CalendarSkeleton />}
+                    >
                         <Suspense fallback={<CalendarSkeleton />}>
                             <LazyTimeTableCalendarBlock
                                 onDateChange={onDateChange}
@@ -479,70 +514,49 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
                                 closedDates={closedDates}
                             />
                         </Suspense>
-                        <SkeletonSlot
-                            pending={hoursLoading && bookedHours.length === 0}
-                            label="Загрузка слотов"
-                            skeleton={<SlotsSkeleton />}
-                        >
-                            <>
-                                {!hoursLoading && (
-                                    <ClosedDayNotice
-                                        key={selectedDateDdMmYyyy}
-                                        isClosed={dayClosed}
-                                        note={dayNote}
-                                        isAdmin={isAdmin}
-                                        canClose={!isSelectedDayBeforeToday}
-                                        hasBookings={hasBookedHours}
-                                        pending={closurePending}
-                                        onCloseDay={handleCloseDay}
-                                        onReopen={handleReopenDay}
-                                    />
-                                )}
-                                <Suspense fallback={<SlotsSkeleton />}>
-                                    <LazyTimeTableDayTabs
-                                        activeTab={activeTab}
-                                        hasBookedHours={hasBookedHours}
-                                        canManageSelectedDate={canManageSelectedDate}
-                                        selectedDate={selectedDate}
-                                        bookedHours={bookedHours}
-                                        selectedHours={selectedHours}
-                                        hoursToCancel={hoursToCancel}
-                                        readonlyMessage={getReadonlyMessage()}
-                                        canViewUserDetails={canViewUserDetails}
-                                        currentUserId={currentUserId}
-                                        isAdmin={isAdmin}
-                                        isSelectedDayBeforeToday={isSelectedDayBeforeToday}
-                                        isDayClosed={dayClosed}
-                                        selectedDateDdMmYyyy={selectedDateDdMmYyyy}
-                                        onScheduleModeChange={handleScheduleModeChange}
-                                        onHourClick={handleHourClick}
-                                    />
-                                </Suspense>
-                                {isBookingEnabled && (
-                                    <div className={css.bookingButtonContainer}>
-                                        <button
-                                            className={css.confirmButton}
-                                            onClick={openBookingModal}
-                                        >
-                                            Забронировать
-                                        </button>
-                                    </div>
-                                )}
-                                {isBookingCancelling && (
-                                    <div className={css.bookingButtonContainer}>
-                                        <button
-                                            className={css.cancelButton}
-                                            onClick={handleCancel}
-                                        >
-                                            Отменить
-                                        </button>
-                                    </div>
-                                )}
-                            </>
-                        </SkeletonSlot>
+                    </SkeletonSlot>
+                </div>
+                <SkeletonSlot
+                    className={css.dayColumn}
+                    pending={hoursLoading && bookedHours.length === 0}
+                    label="Загрузка слотов"
+                    skeleton={<SlotsSkeleton />}
+                >
+                    <>
+                        <ClosedDayNotice
+                            key={selectedDateDdMmYyyy}
+                            isClosed={dayClosed}
+                            note={dayNote}
+                        />
+                        <div className={css.hoursScroll} data-hours-scroll="">
+                            <Suspense fallback={<SlotsSkeleton />}>
+                                <LazyTimeTableDayTabs
+                                    activeTab={activeTab}
+                                    hasBookedHours={hasBookedHours}
+                                    canManageSelectedDate={canManageSelectedDate}
+                                    selectedDate={selectedDate}
+                                    bookedHours={bookedHours}
+                                    selectedHours={selectedHours}
+                                    hoursToCancel={hoursToCancel}
+                                    readonlyMessage={getReadonlyMessage()}
+                                    canViewUserDetails={canViewUserDetails}
+                                    currentUserId={currentUserId}
+                                    isAdmin={isAdmin}
+                                    isSelectedDayBeforeToday={isSelectedDayBeforeToday}
+                                    isDayClosed={dayClosed}
+                                    selectedDateDdMmYyyy={selectedDateDdMmYyyy}
+                                    onScheduleModeChange={handleScheduleModeChange}
+                                    onHourClick={handleHourClick}
+                                />
+                            </Suspense>
+                        </div>
                     </>
                 </SkeletonSlot>
-            </div>
+                <BookingActionBar
+                    mode={bookingMode}
+                    onBook={openBookingModal}
+                    onCancel={handleCancel}
+                />
             </div>
         </div>
     );
