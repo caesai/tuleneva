@@ -1,6 +1,7 @@
 /**
  * @file Альбомы и плейлисты: пишет только super_admin, черновик гостю — 404.
  */
+import { createHash } from 'node:crypto';
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
 import sharp from 'sharp';
@@ -410,5 +411,128 @@ describe('music collections', () => {
             .field('albumId', '507f1f77bcf86cd799439011');
         expect(missing.status).toBe(400);
         expect(missing.body.message).toMatch(/Альбом не найден/);
+    });
+
+    it('отдаёт лёгкий WebP страницы и один digest у одинаковых обложек', async () => {
+        const superAdmin = await seedUser({ role: 'super_admin' });
+        const same = await noisyJpeg(1300, 2);
+        const other = await noisyJpeg(1300, 8);
+        const album = await request(app)
+            .post('/api/music/admin/collections')
+            .set(authHeader(superAdmin))
+            .send({ type: 'album', title: 'Север' });
+        const albumId = album.body.collection.id as string;
+        const night = await upload(superAdmin, 'Ночь')
+            .attach('cover', same, { filename: 'a.jpg', contentType: 'image/jpeg' });
+        const day = await upload(superAdmin, 'День')
+            .attach('cover', other, { filename: 'b.jpg', contentType: 'image/jpeg' });
+        expect(night.status).toBe(201);
+        expect(day.status).toBe(201);
+        const nightId = night.body.track.id as string;
+        const dayId = day.body.track.id as string;
+        const covered = await request(app)
+            .patch(`/api/music/admin/collections/${albumId}`)
+            .set(authHeader(superAdmin))
+            .field('title', 'Север')
+            .attach('cover', same, { filename: 'cover.jpg', contentType: 'image/jpeg' });
+        expect(covered.status).toBe(200);
+        await request(app)
+            .put(`/api/music/admin/collections/${albumId}/tracks`)
+            .set(authHeader(superAdmin))
+            .send({ trackIds: [nightId, dayId] });
+
+        expect((await request(app).get(`/api/music/collections/${albumId}/display?v=1&w=960`)).status).toBe(404);
+
+        await publishTrack(superAdmin, nightId);
+        await publishTrack(superAdmin, dayId);
+        await request(app).post(`/api/music/admin/collections/${albumId}/publish`).set(authHeader(superAdmin));
+
+        const key = `music/collections/${albumId}/cover.jpg`;
+        const storedOpen = await storage.open(key);
+        if (!storedOpen) {
+            throw new Error('нет обложки');
+        }
+        const storedChunks: Buffer[] = [];
+        for await (const chunk of storedOpen.stream) {
+            storedChunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        }
+        const stored = Buffer.concat(storedChunks);
+        const digest = createHash('sha256').update(stored).digest('hex');
+
+        const full = await request(app).get(`/api/music/collections/${albumId}/cover?v=1`);
+        expect(full.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(full.headers['content-disposition']).toBe('inline; filename="cover.jpg"');
+        expect(Buffer.from(full.body).equals(stored)).toBe(true);
+
+        const thumb = await request(app).get(`/api/music/collections/${albumId}/thumb?v=1`);
+        const thumbMeta = await sharp(thumb.body).metadata();
+        expect(thumb.status).toBe(200);
+        expect(thumb.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(thumb.headers['content-disposition']).toBe('inline; filename="cover-thumb.jpg"');
+        expect(thumbMeta.width).toBeLessThanOrEqual(128);
+        expect(thumbMeta.height).toBeLessThanOrEqual(128);
+        expect(thumb.body.length).toBeLessThan(stored.length / 5);
+
+        const og = await request(app).get(`/api/music/collections/${albumId}/og.jpg?v=1`);
+        const ogMeta = await sharp(og.body).metadata();
+        expect(og.status).toBe(200);
+        expect(og.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(ogMeta.width).toBe(1200);
+        expect(ogMeta.height).toBe(630);
+
+        const trackCover = await request(app).get(`/api/music/tracks/${nightId}/cover?v=1`);
+        expect(trackCover.status).toBe(200);
+        expect(trackCover.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(trackCover.headers['content-disposition']).toBe('inline; filename="cover.jpg"');
+
+        const openedKeys: string[] = [];
+        const originalOpen = storage.open.bind(storage);
+        storage.open = async (objectKey: string, range?) => {
+            openedKeys.push(objectKey);
+            return originalOpen(objectKey, range);
+        };
+
+        const display = await request(app).get(`/api/music/collections/${albumId}/display?v=1&w=960`);
+        expect(display.status).toBe(200);
+        expect(display.headers['content-type']).toMatch(/image\/webp/);
+        expect(display.headers['content-disposition']).toBe('inline; filename="cover.webp"');
+        expect(display.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        const displayMeta = await sharp(display.body).metadata();
+        expect(displayMeta.format).toBe('webp');
+        expect(displayMeta.width).toBe(960);
+        expect(display.body.length).toBeLessThan(stored.length);
+        expect(openedKeys).toEqual([key]);
+
+        openedKeys.length = 0;
+        const cached = await request(app).get(`/api/music/collections/${albumId}/display?v=1&w=960`);
+        expect(Buffer.from(cached.body).equals(Buffer.from(display.body))).toBe(true);
+        expect(openedKeys).toEqual([]);
+
+        const wide = await request(app).get(`/api/music/collections/${albumId}/display?v=1&w=1200`);
+        const wideMeta = await sharp(wide.body).metadata();
+        expect(wide.status).toBe(200);
+        expect(wideMeta.width).toBe(1200);
+        expect(wide.body.length).toBeGreaterThan(display.body.length);
+        expect(openedKeys).toEqual([]);
+
+        expect((await request(app).get(`/api/music/collections/${albumId}/display?w=640`)).status).toBe(400);
+        const fallback = await request(app).get(`/api/music/collections/${albumId}/display?v=1`);
+        expect(fallback.status).toBe(200);
+        expect(Buffer.from(fallback.body).equals(Buffer.from(display.body))).toBe(true);
+
+        const sameTrack = await request(app).get(`/api/music/tracks/${nightId}/display?v=1&w=960`);
+        expect(sameTrack.headers['content-type']).toMatch(/image\/webp/);
+        expect(Buffer.from(sameTrack.body).equals(Buffer.from(display.body))).toBe(true);
+
+        const view = PublicCollectionSchema.parse(
+            (await request(app).get(`/api/music/collections/${albumId}`)).body.collection,
+        );
+        expect(view.coverDigest).toBe(digest);
+        const nightCard = view.tracks.find((track) => track.id === nightId);
+        const dayCard = view.tracks.find((track) => track.id === dayId);
+        expect(nightCard?.coverDigest).toBe(digest);
+        expect(dayCard?.coverDigest).toMatch(/^[a-f0-9]{64}$/);
+        expect(dayCard?.coverDigest).not.toBe(digest);
+        storage.open = originalOpen;
     });
 });

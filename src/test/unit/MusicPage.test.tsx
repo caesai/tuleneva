@@ -22,9 +22,20 @@ vi.mock('@/api/music.api.ts', () => ({
     trackAudioUrl: (id: string, version?: number) => `/api/music/tracks/${id}/audio?v=${version ?? 0}`,
     trackCoverUrl: (id: string, version?: number) => `/api/music/tracks/${id}/cover?v=${version ?? 0}`,
     trackCoverThumbUrl: (id: string, version?: number) => `/api/music/tracks/${id}/thumb?v=${version ?? 0}`,
+    trackCoverDisplayUrl: (id: string, version?: number, width = 960) => (
+        `/api/music/tracks/${id}/display?v=${version ?? 0}&w=${width}`
+    ),
     collectionCoverUrl: (id: string, version?: number) => `/api/music/collections/${id}/cover?v=${version ?? 0}`,
     collectionCoverThumbUrl: (id: string, version?: number) => `/api/music/collections/${id}/thumb?v=${version ?? 0}`,
+    collectionCoverDisplayUrl: (id: string, version?: number, width = 960) => (
+        `/api/music/collections/${id}/display?v=${version ?? 0}&w=${width}`
+    ),
 }));
+
+/** `querySelector` ломается на `&` в адресе кадра. */
+const imageSrcs = (): Array<string | null> => (
+    [...document.querySelectorAll('img')].map((img) => img.getAttribute('src'))
+);
 
 const renderMusic = (
     entry: string | { pathname: string; search?: string; state?: unknown } = '/music',
@@ -59,6 +70,8 @@ describe('MusicPage', () => {
     beforeEach(() => {
         play.mockClear();
         vi.mocked(usePageMeta).mockClear();
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1280 });
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1 });
         vi.spyOn(window.HTMLMediaElement.prototype, 'play').mockImplementation(play);
         vi.spyOn(window.HTMLMediaElement.prototype, 'pause').mockImplementation(() => {});
         vi.spyOn(window.HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
@@ -149,13 +162,14 @@ describe('MusicPage', () => {
         expect(screen.getByRole('button', { name: 'Поделиться' })).toBeInTheDocument();
         expect(screen.queryByText('Студия')).not.toBeInTheDocument();
         expect(screen.getByRole('heading', { name: 'Музыка' }).closest('header')).toHaveClass(headerCss.barHold);
-        expect(document.querySelectorAll('img[src="/api/music/collections/alb/cover?v=0"]')).toHaveLength(1);
+        expect(imageSrcs().filter((src) => src === '/api/music/collections/alb/display?v=0&w=960')).toHaveLength(1);
         expect(document.querySelectorAll('img[src="/api/music/collections/alb/thumb?v=0"]')).toHaveLength(2);
+        expect(document.querySelector('img[src="/api/music/collections/alb/cover?v=0"]')).toBeNull();
         expect(screen.getByText('Альбом')).toBeInTheDocument();
         expect(play).not.toHaveBeenCalled();
         expect(screen.getByRole('img', { name: 'Обложка «Север»' })).toHaveAttribute(
             'src',
-            '/api/music/collections/alb/cover?v=0',
+            '/api/music/collections/alb/display?v=0&w=960',
         );
 
         await user.click(screen.getByRole('button', { name: 'Слушать: Ночь' }));
@@ -174,6 +188,76 @@ describe('MusicPage', () => {
             canonicalPath: '/music/album/alb',
             ogType: 'music.album',
             ogImagePath: '/api/music/collections/alb/cover?v=0',
+        }));
+    });
+
+    it('герой и плеер делят один кадр, если обложка та же, и берут свой, если другая', async () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 });
+        const digest = 'a'.repeat(64);
+        vi.mocked(fetchCollection).mockResolvedValue({
+            id: 'alb',
+            type: 'album',
+            title: 'Север',
+            description: null,
+            hasCover: true,
+            coverVersion: 3,
+            coverDigest: digest,
+            trackCount: 2,
+            publishedAt: '2026-11-01T00:00:00.000Z',
+            tracks: [
+                {
+                    ...track('a', 'Ночь'),
+                    hasCover: true,
+                    coverVersion: 2,
+                    coverDigest: digest,
+                },
+                {
+                    ...track('b', 'День'),
+                    hasCover: true,
+                    coverVersion: 4,
+                    coverDigest: 'b'.repeat(64),
+                },
+            ],
+        });
+        const user = userEvent.setup();
+        renderMusic('/music/album/alb');
+        const hero = '/api/music/collections/alb/display?v=3&w=1200';
+        expect(await screen.findByRole('img', { name: 'Обложка «Север»' })).toHaveAttribute('src', hero);
+        expect(document.querySelectorAll('img[src="/api/music/tracks/a/thumb?v=2"]')).toHaveLength(1);
+        expect(document.querySelectorAll('img[src="/api/music/tracks/b/thumb?v=4"]')).toHaveLength(1);
+        expect(document.querySelector('img[src*="/cover?"]')).toBeNull();
+
+        await user.click(screen.getByRole('button', { name: 'Слушать: Ночь' }));
+        expect(screen.getByRole('img', { name: 'Обложка «Ночь»' })).toHaveAttribute('src', hero);
+        expect(imageSrcs().filter((src) => src === hero)).toHaveLength(2);
+
+        await user.click(screen.getByRole('button', { name: 'Следующая запись' }));
+        expect(screen.getByRole('img', { name: 'Обложка «День»' })).toHaveAttribute(
+            'src',
+            '/api/music/tracks/b/display?v=4&w=1200',
+        );
+        expect(vi.mocked(usePageMeta)).toHaveBeenCalledWith(expect.objectContaining({
+            ogImagePath: '/api/music/collections/alb/cover?v=3',
+        }));
+    });
+
+    it('на странице записи плеер берёт лёгкий кадр, шаринг остаётся на полном файле', async () => {
+        Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
+        Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 });
+        vi.mocked(fetchPublishedTrack).mockResolvedValue({
+            ...track('a', 'Ночь'),
+            hasCover: true,
+            coverVersion: 4,
+        });
+        renderMusic('/music/a');
+        expect(await screen.findByRole('img', { name: 'Обложка «Ночь»' })).toHaveAttribute(
+            'src',
+            '/api/music/tracks/a/display?v=4&w=960',
+        );
+        expect(document.querySelector('img[src*="/cover?"]')).toBeNull();
+        expect(vi.mocked(usePageMeta)).toHaveBeenCalledWith(expect.objectContaining({
+            ogImagePath: '/api/music/tracks/a/cover?v=4',
         }));
     });
 
