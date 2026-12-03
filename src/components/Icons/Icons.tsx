@@ -349,3 +349,17 @@ export const VolumeOffIcon: React.FC<IconProps> = ({ className }) => (
         <path d="m22 9-6 6" />
     </LineIcon>
 );
+
+/**
+ * Лист журнала. Вход в свою аренду, не в расписание.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const RentIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <path d="M6 3.5h9L18.5 7V20a1.5 1.5 0 0 1-1.5 1.5H6A1.5 1.5 0 0 1 4.5 20V5A1.5 1.5 0 0 1 6 3.5z" />
+        <path d="M15 3.5V7h3.5" />
+        <path d="M8 12h8" />
+        <path d="M8 16h5" />
+    </LineIcon>
+);

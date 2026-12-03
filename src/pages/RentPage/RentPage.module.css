@@ -1,0 +1,91 @@
+/**
+ * @file Личный экран аренды. Чужих сумм здесь нет, поэтому список короткий.
+ */
+.page {
+    background: #fff;
+    color: #111;
+    min-height: 100vh;
+}
+
+.shell {
+    width: min(480px, 100%);
+    margin: 0 auto;
+    padding: 20px 16px 48px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.card {
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.month {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    text-transform: capitalize;
+}
+
+.amount {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 650;
+    letter-spacing: -0.03em;
+}
+
+.due {
+    margin: 0;
+    color: #767676;
+    font-size: 14px;
+}
+
+.history {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.history li {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 0;
+    border-top: 1px solid #f0f0f0;
+}
+
+.historyTitle {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+    color: #767676;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.line {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: center;
+}
+
+.line strong {
+    font-weight: 650;
+    text-transform: capitalize;
+}
+
+.muted {
+    color: #767676;
+    border-color: #e6e6e6;
+    background: #f6f6f6;
+}

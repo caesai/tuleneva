@@ -48,6 +48,14 @@ const AdminMusicPage = lazyWithRetry(() =>
     import('@/pages/AdminMusicPage/AdminMusicPage.tsx').then((m) => ({ default: m.AdminMusicPage })),
 );
 
+const AdminRentPage = lazyWithRetry(() =>
+    import('@/pages/AdminRentPage/AdminRentPage.tsx').then((m) => ({ default: m.AdminRentPage })),
+);
+
+const RentPage = lazyWithRetry(() =>
+    import('@/pages/RentPage/RentPage.tsx').then((m) => ({ default: m.RentPage })),
+);
+
 const IndexPage: React.FC = () => {
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isLinkEmailOpen, setIsLinkEmailOpen] = useState(false);
@@ -261,6 +269,7 @@ const App: React.FC = () => {
                             <Routes>
                                 <Route path="/" element={<IndexPage />} />
                                 <Route path="/app" element={<TimeTablePage />} />
+                                <Route path="/app/rent" element={<RentPage />} />
                                 <Route element={<MusicPage />}>
                                     <Route path="/music" />
                                     <Route path="/music/track/:trackId" />
@@ -281,6 +290,14 @@ const App: React.FC = () => {
                                     element={
                                         <AdminRoute>
                                             <AdminMusicPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/rent"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminRentPage />
                                         </AdminRoute>
                                     }
                                 />

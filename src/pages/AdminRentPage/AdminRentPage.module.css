@@ -1,0 +1,141 @@
+/**
+ * @file Журнал аренды в админке. Те же поля и кнопки, что у списка пользователей.
+ */
+.page {
+    background: #fff;
+    color: #111;
+    min-height: 100vh;
+}
+
+.shell {
+    width: min(720px, 100%);
+    margin: 0 auto;
+    padding: 20px 16px 48px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.card {
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.card h2,
+.person h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+}
+
+.row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.choice {
+    display: flex;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0;
+    padding: 0;
+    border: 0;
+}
+
+.choice label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    font-size: 15px;
+}
+
+.person {
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.personHead {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    align-items: flex-start;
+}
+
+.handle {
+    margin: 2px 0 0;
+    color: #767676;
+    font-size: 13px;
+}
+
+.month {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding-top: 8px;
+    border-top: 1px solid #f0f0f0;
+}
+
+.monthHead {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    align-items: center;
+}
+
+.monthTitle {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+    text-transform: capitalize;
+}
+
+.figures {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.4;
+}
+
+.due {
+    margin: 0;
+    color: #767676;
+    font-size: 13px;
+}
+
+.totals {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
+}
+
+.rates {
+    margin: 0;
+    padding-left: 18px;
+    color: #767676;
+    font-size: 14px;
+}
+
+.chipMuted {
+    color: #767676;
+    border-color: #e6e6e6;
+    background: #f6f6f6;
+}
+
+.check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 44px;
+    font-size: 15px;
+}

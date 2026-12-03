@@ -47,6 +47,7 @@ interface IInviteHistoryItem {
  * @description Страница администратора для управления пользователями: смена роли,
  * удаление, генерация инвайт-ссылок (Telegram Mini App / веб). Доступна только
  * пользователям с ролью admin или super_admin (проверка через {@link isAdminLike}).
+ * Журнал общей аренды открывается отсюда, это не отдельное приложение.
  *
  * Список грузится только после `authStatus === 'authenticated'`. Пока сессия
  * не готова, на экране лоадер, а не ошибка и не редирект. 401/403 на первом
@@ -449,6 +450,7 @@ export const AdminPage: React.FC = () => {
             </AppHeader>
             {error ? <div className={css.error}>{error}</div> : null}
             <div className={css.shell}>
+            <Link className={css.rentLink} to="/admin/rent">Аренда студии</Link>
             <div className={css.inviteSection}>
                 <button
                     className={css.inviteButton}

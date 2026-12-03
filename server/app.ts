@@ -35,6 +35,8 @@ import { createBooking } from './booking/createBooking';
 import { closeStudioDay, reopenStudioDay } from './booking/closedDays';
 import { latestBandNamesByUser } from './booking/latestBandNames';
 import { createMusicRouter } from './music/musicRoutes';
+import { createRentRouter } from './rent/rentRoutes';
+import { deactivateContributor } from './rent/ledger';
 import { registerMusicHtmlRoutes } from './seo/musicHtml';
 import type { ObjectStorage } from './storage/objectStorage';
 import { isStealthMode } from './config/stealthMode';
@@ -220,6 +222,15 @@ app.use('/api/music', createMusicRouter({
     verifyUserExists,
     optionalAuthenticate,
     objectStorage: objectStorage as ObjectStorage | null,
+}));
+
+/**
+ * Журнал общей аренды. Коллекции создаёт Mongoose при первом обращении.
+ * Уведомлений в Telegram здесь нет.
+ */
+app.use('/api/rent', createRentRouter({
+    authenticateToken,
+    verifyUserExists,
 }));
 
 registerMusicHtmlRoutes(app, {
@@ -427,6 +438,7 @@ app.get('/api/users/:id/role-log', authenticateToken, verifyUserExists, async (r
 /**
  * @route DELETE /api/users/:id
  * @description Удаляет пользователя. Только для администраторов.
+ * Если он был в аренде, новые месяцы ему не открываются. Уже записанные месяцы остаются.
  * @access Admin
  * @param {string} req.params.id - ID пользователя для удаления.
  * @returns {Object} Сообщение об успешном удалении.
@@ -516,6 +528,7 @@ app.delete('/api/users/:id', authenticateToken, verifyUserExists, async (req, re
         if (!user) {
             return res.status(404).json({ message: 'User not found.' });
         }
+        await deactivateContributor(String(id));
         res.json({ message: 'User deleted successfully.' });
         broadcastUpdate('users_update', { reason: 'user_deleted' });
     } catch (err) {
