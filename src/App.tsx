@@ -261,10 +261,13 @@ const App: React.FC = () => {
                             <Routes>
                                 <Route path="/" element={<IndexPage />} />
                                 <Route path="/app" element={<TimeTablePage />} />
-                                <Route path="/music" element={<MusicPage />} />
+                                <Route element={<MusicPage />}>
+                                    <Route path="/music" />
+                                    <Route path="/music/track/:trackId" />
+                                    <Route path="/music/:trackId" />
+                                </Route>
                                 <Route path="/music/album/:id" element={<MusicCollectionPage />} />
                                 <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
-                                <Route path="/music/:trackId" element={<MusicPage />} />
                                 <Route
                                     path="/admin"
                                     element={

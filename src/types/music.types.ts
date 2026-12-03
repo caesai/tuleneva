@@ -27,6 +27,8 @@ export interface IMusicTrack {
     publishedAt: string | null;
     /** Опубликованный альбом. В админке — альбом, даже если он ещё черновик. */
     albumId?: string | null;
+    /** Публичный адрес /music/track/:slug. У черновика пусто. */
+    slug?: string | null;
     /** Название альбома. Есть только в ответе админки. */
     albumTitle?: string | null;
     status?: TMusicStatus;
@@ -49,6 +51,8 @@ export interface IMusicCollection {
     coverDigest?: string | null;
     trackCount: number;
     publishedAt: string | null;
+    /** Публичный адрес /music/album/:slug или /music/playlist/:slug. У черновика пусто. */
+    slug?: string | null;
     status?: TMusicStatus;
     createdAt?: string | null;
     updatedAt?: string | null;

@@ -42,10 +42,13 @@ const renderMusic = (
 ) => render(
     <MemoryRouter initialEntries={[entry]}>
         <Routes>
-            <Route path="/music" element={<MusicPage />} />
+            <Route element={<MusicPage />}>
+                <Route path="/music" />
+                <Route path="/music/track/:trackId" />
+                <Route path="/music/:trackId" />
+            </Route>
             <Route path="/music/album/:id" element={<MusicCollectionPage />} />
             <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
-            <Route path="/music/:trackId" element={<MusicPage />} />
         </Routes>
     </MemoryRouter>,
 );
@@ -53,9 +56,10 @@ const renderMusic = (
 const track = (
     id: string,
     title: string,
-    extra: { albumId?: string | null; description?: string | null } = {},
+    extra: { albumId?: string | null; description?: string | null; slug?: string } = {},
 ) => ({
     id,
+    slug: extra.slug ?? id,
     title,
     credits: 'Студия',
     description: extra.description ?? null,
@@ -103,6 +107,7 @@ describe('MusicPage', () => {
             collections: [
                 {
                     id: 'alb',
+                    slug: 'sever',
                     type: 'album',
                     title: 'Север',
                     description: null,
@@ -111,24 +116,27 @@ describe('MusicPage', () => {
                     publishedAt: '2026-11-01T00:00:00.000Z',
                 },
             ],
-            singles: [track('solo', 'Одна')],
+            singles: [track('solo', 'Одна', { slug: 'odna' })],
         });
         renderMusic();
         const album = await screen.findByRole('link', { name: /Север/ });
-        expect(album).toHaveAttribute('href', '/music/album/alb');
+        expect(album).toHaveAttribute('href', '/music/album/sever');
         expect(album).toHaveTextContent('Альбом');
         expect(album).toHaveTextContent('2 записи');
         expect(screen.getByRole('heading', { name: 'Синглы' })).toBeInTheDocument();
         expect(screen.getAllByRole('heading', { name: 'Музыка' })).toHaveLength(1);
         expect(screen.queryByText('Тюленева 25')).not.toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'На главную' })).toHaveAttribute('href', '/');
-        expect(screen.getByRole('link', { name: 'Ссылка на «Одна»' })).toHaveAttribute('href', '/music/solo');
+        expect(screen.getByRole('link', { name: 'Ссылка на «Одна»' })).toHaveAttribute('href', '/music/track/odna');
         expect(screen.queryByText('Студия')).not.toBeInTheDocument();
         expect(play).not.toHaveBeenCalled();
     });
 
     it('открывает старую ссылку на запись и не играет сам', async () => {
-        vi.mocked(fetchPublishedTrack).mockResolvedValue(track('a', 'Ночь', { description: 'Тихий дубль' }));
+        vi.mocked(fetchPublishedTrack).mockResolvedValue(track('a', 'Ночь', {
+            description: 'Тихий дубль',
+            slug: 'noch',
+        }));
         const user = userEvent.setup();
         renderMusic('/music/a');
         expect(await screen.findByRole('button', { name: 'Слушать: Ночь' })).toBeInTheDocument();
@@ -138,7 +146,7 @@ describe('MusicPage', () => {
         expect(document.querySelector('audio')?.getAttribute('src')).toContain('/api/music/tracks/a/audio');
         expect(vi.mocked(usePageMeta)).toHaveBeenCalledWith(expect.objectContaining({
             title: 'Ночь — Тюленева 25',
-            canonicalPath: '/music/a',
+            canonicalPath: '/music/track/noch',
             ogType: 'music.song',
         }));
     });

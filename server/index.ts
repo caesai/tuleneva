@@ -29,6 +29,7 @@ import { createBroadcast } from './realtime/createBroadcast';
 import { isStealthMode } from './config/stealthMode';
 import { authorizeListedSocket } from './auth/calendarAccess';
 import { createObjectStorageFromEnv } from './storage/createObjectStorage';
+import { backfillMusicSlugs } from './music/musicSlugs';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -133,6 +134,14 @@ mongoose.connect(MONGO_URI)
             } catch (e) {
                 console.error('Identity migration failed:', e);
             }
+        }
+        try {
+            const assigned = await backfillMusicSlugs();
+            if (assigned > 0) {
+                console.log(`Assigned ${assigned} music slugs`);
+            }
+        } catch (e) {
+            console.error('Music slug backfill failed:', e);
         }
     })
     .catch((err) => console.error('MongoDB connection failed:', err.message));

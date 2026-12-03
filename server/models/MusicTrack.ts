@@ -19,6 +19,11 @@ export interface MusicTrackDoc {
     audioVersion?: number;
     /** Сколько раз записана обложка. Нет поля — ноль. */
     coverVersion?: number;
+    /**
+     * Публичный адрес /music/track/:slug.
+     * Пусто у черновика. После публикации не меняется вместе с названием.
+     */
+    slug?: string | null;
     audioBytes: number;
     publishedAt?: Date | null;
     createdBy: Types.ObjectId;
@@ -46,12 +51,23 @@ const musicTrackSchema = new mongoose.Schema(
         coverContentType: { type: String, default: null },
         audioVersion: { type: Number, default: 0, min: 0 },
         coverVersion: { type: Number, default: 0, min: 0 },
+        slug: { type: String, default: null, maxlength: 80 },
         audioBytes: { type: Number, required: true },
         publishedAt: { type: Date, default: null },
         createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
         updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     },
     { timestamps: true },
+);
+
+/** Уникален среди записей. Пустые slug черновиков в индекс не входят. */
+musicTrackSchema.index(
+    { slug: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { slug: { $type: 'string' } },
+        name: 'music_track_slug_unique',
+    },
 );
 
 const MusicTrack =

@@ -33,6 +33,7 @@
     "shared/roleLattice.ts",
     "shared/pageMetaHtml.ts",
     "shared/musicListen.ts",
+    "shared/musicSlug.ts",
     "shared/coverPage.ts"
   ],
   "exclude": [

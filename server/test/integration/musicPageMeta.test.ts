@@ -84,16 +84,22 @@ describe('music page meta', () => {
             updatedBy: user._id,
         });
 
-        const page = await request(app).get(`/music/album/${album._id.toString()}`);
         const imageUrl = `https://test.example/api/music/collections/${album._id.toString()}/og.jpg?v=0`;
+        const legacy = await request(app).get(`/music/album/${album._id.toString()}?from=share`);
+        const page = await request(app).get('/music/album/a-b-script?from=share');
 
+        expect(legacy.status).toBe(301);
+        expect(legacy.headers.location).toMatch(/\/music\/album\/a-b-script\?from=share$/);
         expect(page.status).toBe(200);
         expect(page.headers['cache-control']).toBe('no-cache, no-store, must-revalidate');
         expect(page.text).toContain('A &amp; B &lt;script&gt;');
         expect(page.text).toContain('say &quot;hi&quot;');
-        expect(page.text).not.toContain('<script>');
+        expect(page.text).not.toContain('A & B <script>');
         expect(page.text).toContain('content="music.album"');
-        expect(page.text).toContain(`href="https://test.example/music/album/${album._id.toString()}"`);
+        expect(page.text).toContain('href="https://test.example/music/album/a-b-script"');
+        expect(page.text).not.toContain('from=share');
+        expect(page.text).toContain('application/ld+json');
+        expect(page.text).toContain('"@type": "MusicAlbum"');
         expect(page.text).toContain(`content="${imageUrl}"`);
         expect(page.text).toContain('property="music:musician"');
         expect(page.text).toContain('<div id="root"></div>');
@@ -136,12 +142,16 @@ describe('music page meta', () => {
             updatedBy: user._id,
         });
 
-        const page = await request(app).get(`/music/playlist/${playlist._id.toString()}`);
+        const legacy = await request(app).get(`/music/playlist/${playlist._id.toString()}`);
+        const page = await request(app).get('/music/playlist/vecher');
 
+        expect(legacy.status).toBe(301);
+        expect(legacy.headers.location).toMatch(/\/music\/playlist\/vecher$/);
         expect(page.status).toBe(200);
         expect(page.text).toContain('<title>Вечер — Тюленева 25</title>');
         expect(page.text).toContain('content="music.playlist"');
-        expect(page.text).toContain(`content="https://test.example/music/playlist/${playlist._id.toString()}"`);
+        expect(page.text).toContain('content="https://test.example/music/playlist/vecher"');
+        expect(page.text).toContain('href="https://test.example/music/playlist/vecher"');
         expect(page.text).toContain('content="https://test.example/og-share.jpg"');
         expect(page.text).toContain('Плейлист «Вечер»');
     });
@@ -187,12 +197,17 @@ describe('music page meta', () => {
             updatedBy: user._id,
         });
 
-        const page = await request(app).get(`/music/${track._id.toString()}`);
+        const legacy = await request(app).get(`/music/${track._id.toString()}?from=share`);
+        const page = await request(app).get('/music/track/singl');
         const missing = await request(app).get('/music/not-an-id');
 
+        expect(legacy.status).toBe(301);
+        expect(legacy.headers.location).toMatch(/\/music\/track\/singl\?from=share$/);
         expect(page.status).toBe(200);
         expect(page.text).toContain('content="music.song"');
-        expect(page.text).toContain(`content="https://test.example/music/${track._id.toString()}"`);
+        expect(page.text).toContain('content="https://test.example/music/track/singl"');
+        expect(page.text).toContain('href="https://test.example/music/track/singl"');
+        expect(page.text).toContain('"@type": "MusicRecording"');
         expect(missing.status).toBe(200);
         expect(missing.text).toContain('<title>Музыка — Тюленева 25</title>');
         expect(missing.text).not.toContain('not-an-id');

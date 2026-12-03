@@ -99,6 +99,7 @@ export const MUSIC_PAGE_META: IPageMeta = {
     twitterCard: 'summary_large_image',
 };
 
+/** Расписание и мини-приложение. В поиск не отдаём. */
 export const APP_PAGE_META: IPageMeta = {
     title: 'Расписание — Тюленева 25',
     description:
@@ -111,6 +112,6 @@ export const APP_PAGE_META: IPageMeta = {
     ogType: 'website',
     locale: 'ru_RU',
     siteName: 'Тюленева 25',
-    robots: 'index, follow',
+    robots: 'noindex, nofollow',
     twitterCard: 'summary_large_image',
 };
