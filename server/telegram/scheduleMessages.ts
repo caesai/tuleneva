@@ -76,38 +76,75 @@ const groupBookedHours = (hours: Array<Partial<HourSlot> | null | undefined>): A
     });
 };
 
+/** Закрытие дня для текста бота. Пустой комментарий не печатается. */
+interface DayClosureText {
+    closed?: boolean;
+    note?: string;
+}
+
 /**
  * Занятость дня для общего чата: только интервалы, без того, кто забронировал.
- * @param {string} dateDdMmYyyy
- * @param {Array<Partial<HourSlot> | null | undefined>} hours - Слоты из Rehearsal.hours
- * @param {string} [title] - Заголовок («Сегодня», «Завтра»)
- * @returns {string}
+ * Закрытый день не называется свободным, даже если броней нет.
+ * @param dateDdMmYyyy Дата DD/MM/YYYY
+ * @param hours Слоты из Rehearsal.hours
+ * @param title Заголовок («Сегодня», «Завтра»)
+ * @param closure Закрытие дня, если оно есть
+ * @returns Текст для чата
  */
+
 const formatDayBookings = <T extends Partial<HourSlot>>(
     dateDdMmYyyy: string,
     hours: Array<T | null | undefined>,
     title: string = 'Расписание',
+    closure?: DayClosureText,
 ): string => {
     const groups = groupBookedHours(hours);
 
+    const head = `${title} (${dateDdMmYyyy})`;
+    if (closure?.closed) {
+        const lines = [head, 'Студия закрыта. Новые брони не принимаются.'];
+        const note = (closure.note || '').trim();
+        if (note) {
+            lines.push(note);
+        }
+        if (groups.length > 0) {
+            lines.push(...groups.map((group) => `${group.range} — занято`));
+        }
+        return lines.join('\n');
+    }
+
     if (groups.length === 0) {
-        return `${title} (${dateDdMmYyyy})\nСвободно весь день (12:00–23:00).`;
+        return `${head}\nСвободно весь день (12:00–23:00).`;
     }
 
     const lines = groups.map((group) => `${group.range} — занято`);
-    return `${title} (${dateDdMmYyyy})\n${lines.join('\n')}`;
+    return `${head}\n${lines.join('\n')}`;
 };
 
 /**
  * Текст свободных слотов на день.
- * @param {string} dateDdMmYyyy
- * @param {Array<Partial<HourSlot>>} hours
- * @returns {string}
+ * Закрытый день не перечисляет часы как свободные.
+ * @param dateDdMmYyyy Дата DD/MM/YYYY
+ * @param hours Занятые слоты
+ * @param closure Закрытие дня, если оно есть
+ * @returns Текст для команды /free
  */
 const formatFreeSlots = <T extends Partial<HourSlot>>(
     dateDdMmYyyy: string,
     hours: Array<T>,
+    closure?: DayClosureText,
 ): string => {
+    if (closure?.closed) {
+        const lines = [
+            `Свободные слоты (${dateDdMmYyyy})`,
+            'Студия закрыта. Новых слотов нет.',
+        ];
+        const note = (closure.note || '').trim();
+        if (note) {
+            lines.push(note);
+        }
+        return lines.join('\n');
+    }
     const taken = new Set((hours || []).map((h) => h.hour));
     const free = AVAILABLE_HOURS.filter((h) => !taken.has(h));
     if (free.length === 0) {
@@ -179,10 +216,33 @@ const moscowTodayTomorrow = (now: Date = new Date()): { today: string; tomorrow:
     tomorrow: addMoscowDaysDdMmYyyy(1, now),
 });
 
+/**
+ * Личное сообщение человеку, у которого на закрытый день уже есть бронь.
+ * Бронь в тексте не отменяется.
+ * @param dateDdMmYyyy Дата DD/MM/YYYY
+ * @param note Короткий комментарий, может быть пустым
+ * @returns Текст для Telegram
+ */
+const formatClosureNotice = (dateDdMmYyyy: string, note: string): string => {
+    const lines = [
+        'Студия закрыта',
+        '',
+        `📅 ${dateDdMmYyyy.replaceAll('/', '.')}`,
+        '',
+        'Новые брони на этот день не принимаются. Ваша бронь сохраняется.',
+    ];
+    const trimmed = note.trim();
+    if (trimmed) {
+        lines.push('', trimmed);
+    }
+    return lines.join('\n');
+};
+
 export {
     formatDayBookings,
     formatFreeSlots,
     formatMyBookings,
+    formatClosureNotice,
     moscowTodayTomorrow,
     groupBookedHours,
 };

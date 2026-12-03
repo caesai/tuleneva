@@ -67,6 +67,11 @@ describe('route rate limits', () => {
         await expectLimited('delete', '/api/cancel', 'cancel');
     });
 
+    it('limits closing and reopening a studio day separately', async () => {
+        await expectLimited('post', '/api/closed-days', 'closedDay');
+        await expectLimited('delete', '/api/closed-days', 'closedDay');
+    });
+
     it('keys the forgot-password limit on the forwarded client IP', async () => {
         const previous = process.env.TRUST_PROXY;
         delete process.env.TRUST_PROXY;

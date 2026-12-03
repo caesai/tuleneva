@@ -8,6 +8,8 @@ import type { Moment } from '@/lib/moment';
 export interface ITimeTableCalendarBlockProps {
     date: Moment | null;
     highlightedDates: number[];
+    /** Числа месяца, закрытые целиком. Пустой закрытый день тоже здесь. */
+    closedDates: number[];
     onDateChange: (date: Moment | null) => void;
     onMonthChange: (date: Moment) => void;
 }

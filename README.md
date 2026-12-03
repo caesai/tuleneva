@@ -159,6 +159,7 @@ Node 20 (см. `.node-version`). Integration-тесты используют in-
 | POST `/api/auth/providers/email/forgot`, `/reset` | 5 |
 | POST `/api/auth/providers/telegram/login`, `/api/auth/invite/use` | 40 |
 | POST `/api/book`, DELETE `/api/cancel` | по 30 |
+| POST `/api/closed-days`, DELETE `/api/closed-days` | по 30, отдельные счётчики |
 | POST `/api/music/events` | 60 |
 
 ### Пользователи и расписание
@@ -172,10 +173,12 @@ Node 20 (см. `.node-version`). Integration-тесты используют in-
 | PUT | `/api/users/:id/email-login` | Админ: почта и пароль (письмо с подтверждением) |
 | DELETE | `/api/users/:id` | Удаление (admin+) |
 | GET | `/api/health` | Liveness CD: 200 при живой Mongo, иначе 503 |
-| GET | `/api/timetable?date=DD/MM/YYYY` | Занятые даты месяца |
-| GET | `/api/hours?date=DD/MM/YYYY` | Слоты на день (PII только с JWT участника, `role !== guest`) |
-| POST | `/api/book` | Бронирование (часы 12:00–23:00, без прошедших слотов) |
-| DELETE | `/api/cancel` | Отмена |
+| GET | `/api/timetable?date=DD/MM/YYYY` | Занятые даты месяца (`result`) и закрытые дни (`closed`) |
+| GET | `/api/hours?date=DD/MM/YYYY` | Слоты на день и флаг `closed` (PII только с JWT участника, `role !== guest`) |
+| POST | `/api/book` | Бронирование (часы 12:00–23:00, без прошедших слотов и без закрытого дня) |
+| DELETE | `/api/cancel` | Отмена. Последняя бронь не снимает закрытие дня |
+| POST | `/api/closed-days` | Админ: закрыть день `{ date, note?, notify? }`. Telegram только при `notify: true` |
+| DELETE | `/api/closed-days` | Админ: открыть день `{ date }`. Без Telegram |
 | POST | `/api/telegram/webhook` | Обновления бота (если задан `TELEGRAM_WEBHOOK_SECRET`) |
 
 ### Музыка

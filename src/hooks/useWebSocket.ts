@@ -8,7 +8,7 @@ import { WebSocketContext } from '@/contexts/WebSocketContextDefinition.ts';
 /**
  * Типы событий WebSocket
  */
-export type WebSocketEventType = 'booking_update' | 'booking_cancel' | 'users_update';
+export type WebSocketEventType = 'booking_update' | 'booking_cancel' | 'users_update' | 'studio_day';
 
 /**
  * Интерфейс сообщения WebSocket
@@ -22,6 +22,10 @@ export interface WebSocketMessage {
         hours?: IHour[];
         /** Причина users_update (register, invite, role_change, …) */
         reason?: string;
+        /** studio_day: день закрыт или снова открыт */
+        closed?: boolean;
+        /** studio_day: короткий комментарий */
+        note?: string;
     };
     timestamp: number;
 }
