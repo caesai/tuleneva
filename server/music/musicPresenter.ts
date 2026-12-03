@@ -29,6 +29,7 @@ export const toPublicTrack = (track: MusicTrackDocument, albumId: string | null 
     coverVersion: storedMediaVersion(track.coverVersion),
     publishedAt: track.publishedAt ? track.publishedAt.toISOString() : null,
     albumId,
+    slug: track.slug ?? null,
 });
 
 /**

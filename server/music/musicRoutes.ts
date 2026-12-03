@@ -39,6 +39,7 @@ import {
 } from './musicPresenter';
 import { isMp3, parseMusicText } from './musicValidation';
 import { parseMultipart } from './parseMultipart';
+import { backfillMusicSlugs, ensureTrackSlug, findTrackByRef } from './musicSlugs';
 
 export { parseRangeHeader };
 
@@ -144,6 +145,7 @@ export const createMusicRouter = ({
      * @description Опубликованные записи. Черновиков нет.
      */
     router.get('/tracks', async (_req, res) => {
+        await backfillMusicSlugs();
         const tracks = await MusicTrack.find({ status: 'published' })
             .sort({ publishedAt: -1, createdAt: -1 });
         const albums = await loadAlbumIndex();
@@ -268,14 +270,12 @@ export const createMusicRouter = ({
     /**
      * @route GET /api/music/tracks/:id
      * @description Опубликованная запись или черновик для super_admin.
+     * Параметр — ObjectId или публичный slug.
      */
     router.get('/tracks/:id', optionalAuthenticate, async (req, res) => {
-        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
-            res.status(404).json({ message: 'Запись не найдена.' });
-            return;
-        }
+        await backfillMusicSlugs();
         const track = visibleTrack(
-            await MusicTrack.findById(routeParam(req.params.id)),
+            await findTrackByRef(routeParam(req.params.id)),
             req.dbUser?.role,
         );
         if (!track) {
@@ -448,6 +448,7 @@ export const createMusicRouter = ({
         }
         track.updatedBy = req.dbUser!._id;
         await track.save();
+        await ensureTrackSlug(track);
         const albums = await loadAlbumIndex();
         res.json({ track: toManageTrack(track, albums.get(String(track._id)) ?? null) });
     });

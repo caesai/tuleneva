@@ -1,18 +1,25 @@
 /**
- * @file HTML /music для краулеров. SPA остаётся в body, head берётся из Mongo.
+ * @file HTML /music для краулеров и карта сайта.
+ * Hex-id опубликованной страницы отвечает 301 на slug. SPA остаётся в body.
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Express, Request, Response } from 'express';
-import mongoose from 'mongoose';
 import {
     injectPageMeta,
     renderHtmlPageMeta,
     type HtmlPageMeta,
 } from '../../shared/pageMetaHtml';
-import MusicCollection from '../models/MusicCollection';
-import MusicTrack from '../models/MusicTrack';
+import { collectionPublicPath, trackPublicPath } from '../../shared/musicSlug';
+import MusicCollection, { type MusicCollectionDocument } from '../models/MusicCollection';
+import MusicTrack, { type MusicTrackDocument } from '../models/MusicTrack';
+import {
+    backfillMusicSlugs,
+    findPublishedCollectionByRef,
+    findPublishedTrackByRef,
+} from '../music/musicSlugs';
 import { storedMediaVersion } from '../music/mediaVersion';
+import { renderSitemapXml, sitemapDay, type SitemapEntry } from './sitemap';
 import { SHARE_HEIGHT, SHARE_WIDTH } from './shareImage';
 
 /** Заголовок каталога. Совпадает с MUSIC_PAGE_META на клиенте. */
@@ -67,6 +74,23 @@ export const clearIndexHtmlCache = (): void => {
 const originOf = (webAppBaseUrl: string): string => webAppBaseUrl.replace(/\/+$/, '');
 
 /**
+ * 301 на канонический путь. Query (`?from=share`) сохраняется, в canonical его нет.
+ * @param req Запрос
+ * @param res Ответ
+ * @param canonicalPath Путь slug без query
+ * @returns true, если редирект уже отправлен
+ */
+const redirectToCanonical = (req: Request, res: Response, canonicalPath: string): boolean => {
+    if (req.path === canonicalPath) {
+        return false;
+    }
+    const queryAt = req.originalUrl.indexOf('?');
+    const query = queryAt === -1 ? '' : req.originalUrl.slice(queryAt);
+    res.redirect(301, `${canonicalPath}${query}`);
+    return true;
+};
+
+/**
  * Каркас meta каталога /music.
  * @param origin Продакшен-origin
  * @returns Meta без данных конкретной подборки
@@ -84,38 +108,39 @@ const musicCatalogMeta = (origin: string): HtmlPageMeta => ({
     imageHeight: SHARE_HEIGHT,
     imageAlt: 'Тюленева 25 — музыка',
     twitterCard: 'summary_large_image',
+    jsonLd: {
+        '@context': 'https://schema.org',
+        '@type': 'CollectionPage',
+        name: MUSIC_TITLE,
+        description: MUSIC_DESCRIPTION,
+        url: `${origin}/music`,
+        isPartOf: {
+            '@type': 'WebSite',
+            name: SITE_NAME,
+            url: origin,
+        },
+    },
 });
 
 /**
- * Meta опубликованной подборки. Черновик и чужой тип дают каталог.
+ * Meta опубликованной подборки.
  * @param origin Продакшен-origin
- * @param id Параметр маршрута
- * @param type album или playlist
+ * @param doc Альбом или плейлист со slug
  * @returns Meta страницы
  */
-const collectionMeta = async (
-    origin: string,
-    id: string,
-    type: 'album' | 'playlist',
-): Promise<HtmlPageMeta> => {
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-        return musicCatalogMeta(origin);
-    }
-    const doc = await MusicCollection.findById(id);
-    if (!doc || doc.status !== 'published' || doc.type !== type) {
-        return musicCatalogMeta(origin);
-    }
-    const kind = type === 'album' ? 'Альбом' : 'Плейлист';
+const collectionMeta = (origin: string, doc: MusicCollectionDocument): HtmlPageMeta => {
+    const kind = doc.type === 'album' ? 'Альбом' : 'Плейлист';
     const description = doc.description.trim()
         || `${kind} «${doc.title}». Записи студии «Тюленева 25».`;
     const imageUrl = doc.coverKey
         ? `${origin}/api/music/collections/${doc._id.toString()}/og.jpg?v=${storedMediaVersion(doc.coverVersion)}`
         : `${origin}/og-share.jpg`;
+    const canonicalUrl = `${origin}${collectionPublicPath(doc.type, doc.slug || '')}`;
     return {
         title: `${doc.title} — ${SITE_NAME}`,
         description,
-        canonicalUrl: `${origin}/music/${type}/${doc._id.toString()}`,
-        ogType: type === 'album' ? 'music.album' : 'music.playlist',
+        canonicalUrl,
+        ogType: doc.type === 'album' ? 'music.album' : 'music.playlist',
         locale: 'ru_RU',
         siteName: SITE_NAME,
         robots: 'index, follow',
@@ -125,33 +150,36 @@ const collectionMeta = async (
         imageAlt: doc.title,
         twitterCard: 'summary_large_image',
         extra: [{ property: 'music:musician', content: SITE_NAME }],
+        jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': doc.type === 'album' ? 'MusicAlbum' : 'MusicPlaylist',
+            name: doc.title,
+            description,
+            url: canonicalUrl,
+            image: imageUrl,
+            byArtist: { '@type': 'MusicGroup', name: SITE_NAME },
+        },
     };
 };
 
 /**
- * Meta опубликованной записи. Иначе каталог, чтобы /music/:id не стал 404.
+ * Meta опубликованной записи.
  * @param origin Продакшен-origin
- * @param id Параметр маршрута
+ * @param track Запись со slug
  * @returns Meta страницы
  */
-const trackMeta = async (origin: string, id: string): Promise<HtmlPageMeta> => {
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-        return musicCatalogMeta(origin);
-    }
-    const track = await MusicTrack.findById(id);
-    if (!track || track.status !== 'published') {
-        return musicCatalogMeta(origin);
-    }
+const trackMeta = (origin: string, track: MusicTrackDocument): HtmlPageMeta => {
     const description = track.description.trim()
         || track.credits.trim()
         || `Запись «${track.title}». Студия «Тюленева 25».`;
     const imageUrl = track.coverKey
         ? `${origin}/api/music/tracks/${track._id.toString()}/og.jpg?v=${storedMediaVersion(track.coverVersion)}`
         : `${origin}/og-share.jpg`;
+    const canonicalUrl = `${origin}${trackPublicPath(track.slug || '')}`;
     return {
         title: `${track.title} — ${SITE_NAME}`,
         description,
-        canonicalUrl: `${origin}/music/${track._id.toString()}`,
+        canonicalUrl,
         ogType: 'music.song',
         locale: 'ru_RU',
         siteName: SITE_NAME,
@@ -162,6 +190,15 @@ const trackMeta = async (origin: string, id: string): Promise<HtmlPageMeta> => {
         imageAlt: track.title,
         twitterCard: 'summary_large_image',
         extra: [{ property: 'music:musician', content: SITE_NAME }],
+        jsonLd: {
+            '@context': 'https://schema.org',
+            '@type': 'MusicRecording',
+            name: track.title,
+            description,
+            url: canonicalUrl,
+            image: imageUrl,
+            byArtist: { '@type': 'MusicGroup', name: SITE_NAME },
+        },
     };
 };
 
@@ -175,7 +212,8 @@ interface MusicHtmlOptions {
 }
 
 /**
- * Отдаёт index.html с подменённым head. Неизвестный id — 200 и meta каталога.
+ * Отдаёт index.html с подменённым head, 301 со старых id и sitemap.xml.
+ * Неизвестный id и черновик — 200 и meta каталога, без названия черновика.
  * @param app Приложение Express
  * @param options Origin и источник HTML
  */
@@ -183,7 +221,7 @@ export const registerMusicHtmlRoutes = (app: Express, options: MusicHtmlOptions)
     const origin = originOf(options.webAppBaseUrl);
     const indexHtmlPath = options.indexHtmlPath ?? defaultIndexHtmlPath();
 
-    const send = async (req: Request, res: Response, meta: HtmlPageMeta) => {
+    const send = async (res: Response, meta: HtmlPageMeta) => {
         let html = options.indexHtml;
         if (html === undefined) {
             try {
@@ -198,64 +236,128 @@ export const registerMusicHtmlRoutes = (app: Express, options: MusicHtmlOptions)
         res.type('html').send(injectPageMeta(html, renderHtmlPageMeta(meta)));
     };
 
+    const fail = (res: Response, err: unknown, label: string) => {
+        console.error(`${label} failed:`, err);
+        if (!res.headersSent) {
+            res.status(500).type('text/plain').send('music html failed');
+        }
+    };
+
+    /**
+     * @route GET /music/sitemap.xml
+     * @description Главная, каталог и опубликованные альбомы, плейлисты и записи.
+     * Админка, /app и API сюда не входят.
+     */
+    app.get('/music/sitemap.xml', (_req, res) => {
+        backfillMusicSlugs()
+            .then(async () => {
+                const [tracks, collections] = await Promise.all([
+                    MusicTrack.find({ status: 'published', slug: { $type: 'string' } })
+                        .select('slug updatedAt'),
+                    MusicCollection.find({ status: 'published', slug: { $type: 'string' } })
+                        .select('type slug updatedAt'),
+                ]);
+                const entries: SitemapEntry[] = [
+                    { path: '/' },
+                    { path: '/music' },
+                ];
+                for (const collection of collections) {
+                    if (!collection.slug) {
+                        continue;
+                    }
+                    entries.push({
+                        path: collectionPublicPath(collection.type, collection.slug),
+                        lastmod: sitemapDay(collection.updatedAt),
+                    });
+                }
+                for (const track of tracks) {
+                    if (!track.slug) {
+                        continue;
+                    }
+                    entries.push({
+                        path: trackPublicPath(track.slug),
+                        lastmod: sitemapDay(track.updatedAt),
+                    });
+                }
+                res.set('Cache-Control', 'no-cache');
+                res.type('application/xml').send(renderSitemapXml(origin, entries));
+            })
+            .catch((err) => fail(res, err, 'Sitemap'));
+    });
+
     /**
      * @route GET /music
      * @description Каталог: общий title и og:image 1200×630.
      */
-    app.get('/music', (req, res) => {
-        send(req, res, musicCatalogMeta(origin)).catch((err) => {
-            console.error('Music HTML failed:', err);
-            if (!res.headersSent) {
-                res.status(500).type('text/plain').send('music html failed');
-            }
-        });
+    app.get('/music', (_req, res) => {
+        send(res, musicCatalogMeta(origin)).catch((err) => fail(res, err, 'Music HTML'));
     });
+
+    const serveCollection = (req: Request, res: Response, type: 'album' | 'playlist') => {
+        const ref = String(req.params.id);
+        backfillMusicSlugs()
+            .then(() => findPublishedCollectionByRef(ref, type))
+            .then((doc) => {
+                if (!doc?.slug) {
+                    return send(res, musicCatalogMeta(origin));
+                }
+                const canonicalPath = collectionPublicPath(type, doc.slug);
+                if (redirectToCanonical(req, res, canonicalPath)) {
+                    return undefined;
+                }
+                return send(res, collectionMeta(origin, doc));
+            })
+            .catch((err) => fail(res, err, `${type} HTML`));
+    };
 
     /**
      * @route GET /music/album/:id
-     * @description Опубликованный альбом. Черновик и неизвестный id — meta каталога, HTTP 200.
+     * @description Slug отдаёт HTML. Hex-id опубликованного альбома — 301 на slug.
+     * Черновик и неизвестный id — meta каталога, HTTP 200.
      */
     app.get('/music/album/:id', (req, res) => {
-        const id = String(req.params.id);
-        collectionMeta(origin, id, 'album')
-            .then((meta) => send(req, res, meta))
-            .catch((err) => {
-                console.error('Album HTML failed:', err);
-                if (!res.headersSent) {
-                    res.status(500).type('text/plain').send('music html failed');
-                }
-            });
+        serveCollection(req, res, 'album');
     });
 
     /**
      * @route GET /music/playlist/:id
-     * @description Опубликованный плейлист. Черновик и неизвестный id — meta каталога, HTTP 200.
+     * @description Slug отдаёт HTML. Hex-id опубликованного плейлиста — 301 на slug.
+     * Черновик и неизвестный id — meta каталога, HTTP 200.
      */
     app.get('/music/playlist/:id', (req, res) => {
-        const id = String(req.params.id);
-        collectionMeta(origin, id, 'playlist')
-            .then((meta) => send(req, res, meta))
-            .catch((err) => {
-                console.error('Playlist HTML failed:', err);
-                if (!res.headersSent) {
-                    res.status(500).type('text/plain').send('music html failed');
+        serveCollection(req, res, 'playlist');
+    });
+
+    const serveTrack = (req: Request, res: Response, ref: string) => {
+        backfillMusicSlugs()
+            .then(() => findPublishedTrackByRef(ref))
+            .then((track) => {
+                if (!track?.slug) {
+                    return send(res, musicCatalogMeta(origin));
                 }
-            });
+                const canonicalPath = trackPublicPath(track.slug);
+                if (redirectToCanonical(req, res, canonicalPath)) {
+                    return undefined;
+                }
+                return send(res, trackMeta(origin, track));
+            })
+            .catch((err) => fail(res, err, 'Track HTML'));
+    };
+
+    /**
+     * @route GET /music/track/:slug
+     * @description Каноническая страница записи. Старый hex на этом пути тоже уходит 301 на slug.
+     */
+    app.get('/music/track/:slug', (req, res) => {
+        serveTrack(req, res, String(req.params.slug));
     });
 
     /**
      * @route GET /music/:trackId
-     * @description Страница записи. Неопубликованная — meta каталога, HTTP 200, чтобы SPA открылась.
+     * @description Старая ссылка /music/:id. Опубликованная запись — 301 на /music/track/:slug.
+     * Неизвестная — meta каталога, HTTP 200.
      */
     app.get('/music/:trackId', (req, res) => {
-        const id = String(req.params.trackId);
-        trackMeta(origin, id)
-            .then((meta) => send(req, res, meta))
-            .catch((err) => {
-                console.error('Track HTML failed:', err);
-                if (!res.headersSent) {
-                    res.status(500).type('text/plain').send('music html failed');
-                }
-            });
+        serveTrack(req, res, String(req.params.trackId));
     });
 };

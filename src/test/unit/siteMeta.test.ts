@@ -17,6 +17,7 @@ describe('siteMeta', () => {
 
     it('APP_PAGE_META указывает canonical /app', () => {
         expect(APP_PAGE_META.canonicalPath).toBe('/app');
+        expect(APP_PAGE_META.robots).toBe('noindex, nofollow');
         expect(toAbsoluteUrl(APP_PAGE_META.canonicalPath!)).toBe(`${SITE_ORIGIN}/app`);
     });
 });

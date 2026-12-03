@@ -8,6 +8,7 @@ import { PauseIcon, PlayIcon } from '@/components/TrackPlayer/PlayerIcons.tsx';
 import { trackCoverThumbUrl } from '@/api/music.api.ts';
 import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
 import type { IMusicTrack } from '@/types/music.types.ts';
+import { trackPublicPath } from '../../../shared/musicSlug.ts';
 import { isPlaceholderCredit } from './credits.ts';
 import css from './MusicPage.module.css';
 
@@ -77,7 +78,7 @@ export const TrackRows: React.FC<TrackRowsProps> = ({
                     </button>
                     <Link
                         className={css.share}
-                        to={`/music/${track.id}`}
+                        to={trackPublicPath(track.slug || track.id)}
                         aria-label={`Ссылка на «${track.title}»`}
                         title={`Ссылка на «${track.title}»`}
                     >

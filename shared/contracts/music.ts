@@ -10,6 +10,9 @@ import { MUSIC_EVENT_TYPES, MUSIC_STATS_DAYS } from '../musicListen';
  */
 const CoverDigestSchema = z.string().regex(/^[a-f0-9]{64}$/).nullable();
 
+/** Стабильный латинский адрес. У черновика в админке может быть null. */
+const PublicSlugSchema = z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80);
+
 /** Запись, которую можно слушать без входа. Ключей хранилища здесь нет. */
 export const PublicMusicTrackSchema = z.object({
     id: z.string(),
@@ -24,6 +27,8 @@ export const PublicMusicTrackSchema = z.object({
     publishedAt: z.string().nullable(),
     /** Опубликованный альбом или null, если запись ещё без альбома. */
     albumId: z.string().nullable(),
+    /** /music/track/:slug. Не меняется при правке названия. */
+    slug: PublicSlugSchema,
     /** Есть в ответе подборки. Совпадение с обложкой подборки — один и тот же кадр. */
     coverDigest: CoverDigestSchema.optional(),
 }).strict();
@@ -39,6 +44,8 @@ export const PublicCollectionCardSchema = z.object({
     coverVersion: z.number().int().nonnegative(),
     trackCount: z.number().int().nonnegative(),
     publishedAt: z.string().nullable(),
+    /** /music/album/:slug или /music/playlist/:slug. */
+    slug: PublicSlugSchema,
 }).strict();
 
 /** Опубликованная подборка и её записи по порядку. */
@@ -61,6 +68,7 @@ export const PublicMusicListSchema = z.object({
 
 /** Запись в админке: плюс статус и альбом, даже если альбом ещё черновик. */
 export const ManageMusicTrackSchema = PublicMusicTrackSchema.extend({
+    slug: PublicSlugSchema.nullable(),
     status: z.enum(['draft', 'published']),
     albumTitle: z.string().nullable(),
     createdAt: z.string().nullable(),
@@ -69,6 +77,7 @@ export const ManageMusicTrackSchema = PublicMusicTrackSchema.extend({
 
 /** Подборка в админке, вместе с черновиками записей. */
 export const ManageCollectionSchema = PublicCollectionCardSchema.extend({
+    slug: PublicSlugSchema.nullable(),
     status: z.enum(['draft', 'published']),
     createdAt: z.string().nullable(),
     updatedAt: z.string().nullable(),

@@ -171,11 +171,11 @@ export const fetchMusicCatalog = async (): Promise<IMusicCatalog> => {
 
 /**
  * Одна опубликованная запись. 404 — её нет или она ещё черновик.
- * @param id Идентификатор
+ * @param idOrSlug ObjectId или публичный slug
  * @returns Запись или null
  */
-export const fetchPublishedTrack = async (id: string): Promise<IMusicTrack | null> => {
-    const response = await fetch(`/api/music/tracks/${id}`);
+export const fetchPublishedTrack = async (idOrSlug: string): Promise<IMusicTrack | null> => {
+    const response = await fetch(`/api/music/tracks/${encodeURIComponent(idOrSlug)}`);
     if (response.status === 404) {
         return null;
     }
@@ -188,11 +188,16 @@ export const fetchPublishedTrack = async (id: string): Promise<IMusicTrack | nul
 
 /**
  * Опубликованная подборка и записи по порядку. Черновик для гостя — ошибка 404.
- * @param id Идентификатор
+ * @param idOrSlug ObjectId или публичный slug
+ * @param type Для slug: album или playlist, чтобы не перепутать одинаковые имена
  * @returns Подборка
  */
-export const fetchCollection = async (id: string): Promise<IMusicCollection> => {
-    const response = await fetch(`/api/music/collections/${id}`);
+export const fetchCollection = async (
+    idOrSlug: string,
+    type?: 'album' | 'playlist',
+): Promise<IMusicCollection> => {
+    const query = type ? `?type=${type}` : '';
+    const response = await fetch(`/api/music/collections/${encodeURIComponent(idOrSlug)}${query}`);
     if (response.status === 404) {
         throw new Error('Подборка не найдена или ещё не опубликована.');
     }

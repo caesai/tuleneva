@@ -37,6 +37,11 @@ import {
 } from './musicPresenter';
 import { parseCollectionText } from './musicValidation';
 import { parseMultipart } from './parseMultipart';
+import {
+    backfillMusicSlugs,
+    ensureCollectionSlug,
+    findCollectionByRef,
+} from './musicSlugs';
 
 interface CollectionRouteOptions {
     /** Цепочка super_admin. */
@@ -99,6 +104,7 @@ const toCard = (collection: MusicCollectionDocument, trackCount: number) => ({
     coverVersion: storedMediaVersion(collection.coverVersion),
     trackCount,
     publishedAt: collection.publishedAt ? collection.publishedAt.toISOString() : null,
+    slug: collection.slug ?? null,
 });
 
 /**
@@ -177,6 +183,7 @@ export const registerCollectionRoutes = (
      * @description Опубликованные альбомы и плейлисты и синглы без опубликованной подборки.
      */
     router.get('/catalog', async (_req, res) => {
+        await backfillMusicSlugs();
         const [collections, tracks] = await Promise.all([
             MusicCollection.find({ status: 'published' }).sort({ publishedAt: -1, createdAt: -1 }),
             MusicTrack.find({ status: 'published' }).sort({ publishedAt: -1, createdAt: -1 }),
@@ -241,14 +248,15 @@ export const registerCollectionRoutes = (
     /**
      * @route GET /api/music/collections/:id
      * @description Опубликованная подборка. Черновик — 404 всем, кроме super_admin.
+     * Параметр — ObjectId или slug. Для slug передайте `?type=album` или `?type=playlist`,
+     * если такая строка есть и у альбома, и у плейлиста.
      */
     router.get('/collections/:id', optionalAuthenticate, async (req, res) => {
-        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
-            res.status(404).json({ message: 'Подборка не найдена.' });
-            return;
-        }
+        await backfillMusicSlugs();
+        const rawType = req.query.type;
+        const type = rawType === 'album' || rawType === 'playlist' ? rawType : undefined;
         const collection = visibleCollection(
-            await MusicCollection.findById(routeParam(req.params.id)),
+            await findCollectionByRef(routeParam(req.params.id), type),
             req.dbUser?.role,
         );
         if (!collection) {
@@ -408,6 +416,7 @@ export const registerCollectionRoutes = (
         }
         collection.updatedBy = req.dbUser!._id;
         await collection.save();
+        await ensureCollectionSlug(collection);
         res.json({ collection: await presentCollection(collection, true) });
     });
 

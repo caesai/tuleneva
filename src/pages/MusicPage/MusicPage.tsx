@@ -6,7 +6,7 @@
  * Навигация — общая липкая шапка: логотип на каталоге, назад и «Поделиться» на записи.
  * Старт, дослушивание и шаринг пишут анонимную статистику.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
     collectionCoverUrl,
@@ -22,6 +22,7 @@ import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
 import { CatalogSkeleton, TrackPageSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { MUSIC_PAGE_META, toAbsoluteUrl, type IPageMeta } from '@/config/siteMeta.ts';
+import { collectionPublicPath, trackPublicPath } from '../../../shared/musicSlug.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
 import { useCoverDisplayWidth } from '@/music/coverDisplay.ts';
 import { captureListenSource } from '@/music/listenStats.ts';
@@ -30,6 +31,7 @@ import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
 import { SharePageButton } from './SharePageButton.tsx';
 import { TrackRows } from './TrackRows.tsx';
+import { useCanonicalMusicPath } from './useCanonicalMusicPath.ts';
 import css from './MusicPage.module.css';
 
 /**
@@ -59,7 +61,8 @@ const typeLabel = (type: IMusicCollection['type']): string => (
 );
 
 /**
- * Сетка обложек или одна запись по старой ссылке /music/:trackId.
+ * Сетка обложек или одна запись. Канонический адрес — /music/track/:slug.
+ * Старый /music/:id остаётся и заменяется на slug.
  * @returns Страница
  */
 export const MusicPage: React.FC = () => {
@@ -85,8 +88,28 @@ export const MusicPage: React.FC = () => {
     const [error, setError] = useState<string | null>(null);
     const [reloadKey, setReloadKey] = useState(0);
     const [playRequest, setPlayRequest] = useState(0);
+    /** Уже загруженный экран. Смена hex → slug не сбрасывает плеер. */
+    const loadedKey = useRef<string | null>(null);
+    const loadedReload = useRef(0);
 
     useEffect(() => {
+        const sameTrack = Boolean(
+            track && trackId && (track.id === trackId || track.slug === trackId),
+        );
+        if (sameTrack && loadedReload.current === reloadKey) {
+            loadedKey.current = trackId ?? null;
+            return undefined;
+        }
+        if (
+            !trackId
+            && loadedKey.current === 'catalog'
+            && loadedReload.current === reloadKey
+            && track === null
+        ) {
+            return undefined;
+        }
+        loadedKey.current = trackId ?? 'catalog';
+        loadedReload.current = reloadKey;
         let cancelled = false;
         setLoading(true);
         setError(null);
@@ -142,28 +165,41 @@ export const MusicPage: React.FC = () => {
         return () => {
             cancelled = true;
         };
-    }, [reloadKey, trackId]);
+    }, [reloadKey, track, trackId]);
 
     useEffect(() => {
-        if (playOnOpen && track && track.id === trackId) {
+        if (playOnOpen && track && (track.id === trackId || track.slug === trackId)) {
             setPlayRequest((value) => value + 1);
         }
     }, [playOnOpen, track, trackId]);
 
+    const canonicalPath = track && trackId && (track.id === trackId || track.slug === trackId)
+        ? trackPublicPath(track.slug || track.id)
+        : null;
+    useCanonicalMusicPath(canonicalPath);
+
     const pageMeta = useMemo<IPageMeta>(() => {
-        if (!track) {
+        if (!track || !canonicalPath) {
             return MUSIC_PAGE_META;
         }
+        const description = track.description || `${track.title}. ${track.credits}`;
         return {
             ...MUSIC_PAGE_META,
             title: `${track.title} — Тюленева 25`,
-            description: track.description || `${track.title}. ${track.credits}`,
-            canonicalPath: `/music/${track.id}`,
+            description,
+            canonicalPath,
             ogType: 'music.song',
             ogImagePath: track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : MUSIC_PAGE_META.ogImagePath,
             ogImageAlt: track.title,
+            jsonLd: {
+                '@context': 'https://schema.org',
+                '@type': 'MusicRecording',
+                name: track.title,
+                description,
+                url: toAbsoluteUrl(canonicalPath),
+            },
         };
-    }, [track]);
+    }, [canonicalPath, track]);
     usePageMeta(pageMeta);
 
     const order = album?.tracks ?? [];
@@ -179,14 +215,16 @@ export const MusicPage: React.FC = () => {
      * @param play Начать воспроизведение
      */
     const openTrack = useCallback((id: string, play: boolean) => {
-        navigate(`/music/${id}`, { state: { play, fromCatalog: true } });
-    }, [navigate]);
+        const item = catalog.singles.find((row) => row.id === id)
+            ?? (album?.tracks ?? []).find((row) => row.id === id);
+        navigate(trackPublicPath(item?.slug || id), { state: { play, fromCatalog: true } });
+    }, [album?.tracks, catalog.singles, navigate]);
 
     const advanceTrack = useCallback(() => {
         if (!nextTrack) {
             return;
         }
-        navigate(`/music/${nextTrack.id}`, { state: { fromCatalog: true } });
+        navigate(trackPublicPath(nextTrack.slug || nextTrack.id), { state: { fromCatalog: true } });
     }, [navigate, nextTrack]);
 
     const quiet = catalog.collections.length === 0 && catalog.singles.length === 0;
@@ -203,7 +241,7 @@ export const MusicPage: React.FC = () => {
                 {track ? (
                     <SharePageButton
                         title={`${track.title} — Тюленева 25`}
-                        url={toAbsoluteUrl(`/music/${track.id}`)}
+                        url={toAbsoluteUrl(trackPublicPath(track.slug || track.id))}
                         trackId={track.id}
                         albumId={track.albumId}
                     />
@@ -236,7 +274,7 @@ export const MusicPage: React.FC = () => {
                         <li key={collection.id}>
                             <Link
                                 className={css.coverCard}
-                                to={`/music/${collection.type === 'album' ? 'album' : 'playlist'}/${collection.id}`}
+                                to={collectionPublicPath(collection.type, collection.slug || collection.id)}
                             >
                                 {collection.hasCover ? (
                                     <FadeImg
@@ -282,7 +320,7 @@ export const MusicPage: React.FC = () => {
                     <h1 className={css.title}>{track.title}</h1>
                     {album ? (
                         <p className={css.back}>
-                            <Link to={`/music/album/${album.id}`}>{`Альбом «${album.title}»`}</Link>
+                            <Link to={collectionPublicPath('album', album.slug || album.id)}>{`Альбом «${album.title}»`}</Link>
                         </p>
                     ) : null}
                     <TrackPlayer
