@@ -7,12 +7,19 @@ import MusicCollection, { type MusicCollectionDocument } from '../models/MusicCo
 import MusicTrack from '../models/MusicTrack';
 import { isSuperAdmin } from '../auth/roleHelpers';
 import type { ObjectStorage } from '../storage/objectStorage';
-import { collectionCoverObjectKey } from '../storage/objectKey';
 import { replaceCollectionTracks } from './collectionMembership';
 import { COVER_MAX_BYTES } from './musicLimits';
 import { sendShareJpeg } from '../seo/shareImage';
 import { bumpMediaVersion, storedMediaVersion } from './mediaVersion';
 import { isVersionedMediaRequest, sendStoredObject } from './musicMedia';
+import {
+    nextCollectionCoverKey,
+    referencedMediaKeys,
+    releaseStagedObjects,
+    rollbackUncommittedMedia,
+    stageReplacement,
+    type StagedObject,
+} from './replaceMedia';
 import {
     loadAlbumIndex,
     loadOrderedTracks,
@@ -259,7 +266,11 @@ export const registerCollectionRoutes = (
             res.status(400).json({ message: 'Тип альбома или плейлиста не меняется.' });
             return;
         }
-        let nextCover: { key: string; contentType: string; body: Buffer } | null = null;
+        let nextCover: {
+            extension: 'jpg' | 'png' | 'webp';
+            contentType: string;
+            body: Buffer;
+        } | null = null;
         if (parsed.files.cover) {
             if (rejectIfNoStorage(res) || !objectStorage) {
                 return;
@@ -270,30 +281,56 @@ export const registerCollectionRoutes = (
                 return;
             }
             nextCover = {
-                key: collectionCoverObjectKey(String(collection._id), checked.kind.extension),
+                extension: checked.kind.extension,
                 contentType: checked.kind.contentType,
                 body: parsed.files.cover.buffer,
             };
         }
-        const previousCover = collection.coverKey;
+        const staged: StagedObject[] = [];
         try {
             if (nextCover && objectStorage) {
-                await objectStorage.put(nextCover.key, nextCover.body, nextCover.contentType);
-                if (previousCover && previousCover !== nextCover.key) {
-                    await objectStorage.delete(previousCover);
-                }
-                collection.coverKey = nextCover.key;
+                const nextVersion = bumpMediaVersion(collection.coverVersion);
+                const nextKey = nextCollectionCoverKey(
+                    String(collection._id),
+                    nextVersion,
+                    nextCover.extension,
+                    collection.coverKey,
+                );
+                await stageReplacement(
+                    objectStorage,
+                    staged,
+                    nextKey,
+                    collection.coverKey ?? null,
+                    nextCover.body,
+                    nextCover.contentType,
+                );
+                collection.coverKey = nextKey;
                 collection.coverContentType = nextCover.contentType;
-                collection.coverVersion = bumpMediaVersion(collection.coverVersion);
+                collection.coverVersion = nextVersion;
             }
             collection.title = text.value.title;
             collection.description = text.value.description;
             collection.updatedBy = req.dbUser!._id;
             await collection.save();
+            if (staged.length > 0 && objectStorage) {
+                await releaseStagedObjects(
+                    objectStorage,
+                    staged,
+                    referencedMediaKeys(collection.coverKey),
+                );
+            }
             res.json({ collection: await presentCollection(collection, true) });
         } catch (err) {
             console.error('Collection update failed:', err);
-            res.status(500).json({ message: 'Не удалось обновить подборку.' });
+            if (objectStorage) {
+                await rollbackUncommittedMedia(objectStorage, staged, async () => {
+                    const fresh = await MusicCollection.findById(collection._id);
+                    return referencedMediaKeys(fresh?.coverKey);
+                });
+            }
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось обновить подборку.' });
+            }
         }
     });
 

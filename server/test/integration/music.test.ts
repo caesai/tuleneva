@@ -4,6 +4,7 @@
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
 import { PublicMusicListSchema, PublicMusicTrackSchema } from '../../../shared/contracts/music';
+import MusicEvent from '../../models/MusicEvent';
 import MusicTrack from '../../models/MusicTrack';
 import { MemoryObjectStorage } from '../../storage/memoryStorage';
 import {
@@ -138,7 +139,7 @@ describe('music API', () => {
         expect(res.status).toBe(400);
     });
 
-    it('поднимает версию при замене тех же ключей и оставляет id', async () => {
+    it('поднимает версию при замене файла и оставляет id', async () => {
         const superAdmin = await seedUser({ role: 'super_admin' });
         const jpeg = Buffer.alloc(32);
         jpeg[0] = 0xff;
@@ -209,6 +210,123 @@ describe('music API', () => {
         expect(freshCover.headers['cache-control']).toBe('public, max-age=31536000, immutable');
         expect(freshCover.body[10]).toBe(7);
         expect(openCover.headers['cache-control']).toBe('public, max-age=0, must-revalidate');
+    });
+
+    it('при ошибке сохранения оставляет прежний файл на прежнем ?v= и затем поднимает версию', async () => {
+        const superAdmin = await seedUser({ role: 'super_admin' });
+        const jpeg = Buffer.alloc(32);
+        jpeg[0] = 0xff;
+        jpeg[1] = 0xd8;
+        jpeg[2] = 0xff;
+        jpeg[10] = 1;
+        const created = await upload(superAdmin).attach('cover', jpeg, {
+            filename: 'a.jpg',
+            contentType: 'image/jpeg',
+        });
+        expect(created.status).toBe(201);
+        const id = created.body.track.id as string;
+        await request(app).post(`/api/music/tracks/${id}/publish`).set(authHeader(superAdmin));
+        await MusicEvent.create({
+            type: 'play_start',
+            trackId: id,
+            sessionId: '11111111-1111-4111-8111-111111111111',
+        });
+
+        const before = await MusicTrack.findById(id);
+        expect(before?.audioKey).toBe(`music/${id}/audio.mp3`);
+        expect(before?.coverKey).toBe(`music/${id}/cover.jpg`);
+        expect(before?.audioVersion).toBe(1);
+        expect(before?.coverVersion).toBe(1);
+        const previousAudio = await request(app).get(`/api/music/tracks/${id}/audio?v=1`);
+        const previousCover = await request(app).get(`/api/music/tracks/${id}/cover?v=1`);
+        expect(previousAudio.status).toBe(200);
+        expect(previousAudio.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(previousAudio.body[3]).toBe(1);
+        expect(previousCover.body[10]).toBe(1);
+
+        const failedAudio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(32, 9)]);
+        const failedCover = Buffer.alloc(16);
+        failedCover[0] = 0x89;
+        failedCover[1] = 0x50;
+        failedCover[2] = 0x4e;
+        failedCover[3] = 0x47;
+        failedCover[8] = 4;
+        const originalSave = MusicTrack.prototype.save;
+        MusicTrack.prototype.save = function saveFails(this: { _id?: { toString(): string } }, ...args) {
+            if (String(this._id) === id) {
+                return Promise.reject(new Error('simulated save failure'));
+            }
+            return originalSave.apply(this, args);
+        } as typeof originalSave;
+        try {
+            const failed = await request(app)
+                .patch(`/api/music/tracks/${id}`)
+                .set(authHeader(superAdmin))
+                .field('title', 'Сломанное')
+                .field('credits', 'Север')
+                .attach('audio', failedAudio, 'broken.mp3')
+                .attach('cover', failedCover, { filename: 'b.png', contentType: 'image/png' });
+            expect(failed.status).toBe(500);
+        } finally {
+            MusicTrack.prototype.save = originalSave;
+        }
+
+        const stored = await MusicTrack.findById(id);
+        expect(String(stored?._id)).toBe(id);
+        expect(stored?.title).toBe('Ночь');
+        expect(stored?.audioVersion).toBe(1);
+        expect(stored?.coverVersion).toBe(1);
+        expect(stored?.audioKey).toBe(`music/${id}/audio.mp3`);
+        expect(stored?.coverKey).toBe(`music/${id}/cover.jpg`);
+        expect(await storage.open(`music/${id}/audio.2.mp3`)).toBeNull();
+        expect(await storage.open(`music/${id}/cover.2.png`)).toBeNull();
+        expect(await MusicEvent.countDocuments({ trackId: id })).toBe(1);
+
+        const stillAudio = await request(app).get(`/api/music/tracks/${id}/audio?v=1`);
+        const stillCover = await request(app).get(`/api/music/tracks/${id}/cover?v=1`);
+        const stillOpen = await request(app).get(`/api/music/tracks/${id}/audio`);
+        expect(stillAudio.status).toBe(200);
+        expect(stillAudio.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(stillAudio.body[3]).toBe(1);
+        expect(Buffer.from(stillAudio.body).equals(Buffer.from(previousAudio.body))).toBe(true);
+        expect(stillCover.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(stillCover.body[10]).toBe(1);
+        expect(stillOpen.body[3]).toBe(1);
+
+        const nextAudio = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(32, 2)]);
+        const nextCover = Buffer.alloc(32);
+        nextCover[0] = 0xff;
+        nextCover[1] = 0xd8;
+        nextCover[2] = 0xff;
+        nextCover[10] = 7;
+        const replaced = await request(app)
+            .patch(`/api/music/tracks/${id}`)
+            .set(authHeader(superAdmin))
+            .field('title', 'Рассвет')
+            .field('credits', 'Север')
+            .attach('audio', nextAudio, 'night.mp3')
+            .attach('cover', nextCover, { filename: 'c.jpg', contentType: 'image/jpeg' });
+        expect(replaced.status).toBe(200);
+        expect(replaced.body.track.id).toBe(id);
+        expect(replaced.body.track.title).toBe('Рассвет');
+        expect(replaced.body.track.audioVersion).toBe(2);
+        expect(replaced.body.track.coverVersion).toBe(2);
+        expect(await MusicEvent.countDocuments({ trackId: id })).toBe(1);
+
+        const saved = await MusicTrack.findById(id);
+        expect(saved?.audioKey).toBe(`music/${id}/audio.2.mp3`);
+        expect(saved?.coverKey).toBe(`music/${id}/cover.2.jpg`);
+        expect(await storage.open(`music/${id}/audio.mp3`)).toBeNull();
+        expect(await storage.open(`music/${id}/cover.jpg`)).toBeNull();
+
+        const freshAudio = await request(app).get(`/api/music/tracks/${id}/audio?v=2`);
+        const freshCover = await request(app).get(`/api/music/tracks/${id}/cover?v=2`);
+        expect(freshAudio.status).toBe(200);
+        expect(freshAudio.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(freshAudio.body[3]).toBe(2);
+        expect(freshCover.status).toBe(200);
+        expect(freshCover.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(freshCover.body[10]).toBe(7);
     });
 
     it('без хранилища загрузка отвечает 503', async () => {

@@ -10,13 +10,21 @@ import { isSuperAdmin } from '../auth/roleHelpers';
 import { requireSuperAdmin } from '../auth/requireSuperAdmin';
 import { getMusicStats, parsePlainMusicEvent, postMusicEvent } from './musicEvents';
 import type { ObjectStorage } from '../storage/objectStorage';
-import { audioObjectKey, coverObjectKey } from '../storage/objectKey';
+import { audioObjectKey, coverObjectKey, versionedAudioObjectKey } from '../storage/objectKey';
 import { detachTrack, placeTrackInAlbum, requireAlbum } from './collectionMembership';
 import { registerCollectionRoutes } from './collectionRoutes';
 import { AUDIO_MAX_BYTES } from './musicLimits';
 import { sendShareJpeg } from '../seo/shareImage';
 import { bumpMediaVersion, storedMediaVersion } from './mediaVersion';
 import { isVersionedMediaRequest, parseRangeHeader, sendStoredObject } from './musicMedia';
+import {
+    nextTrackCoverKey,
+    referencedMediaKeys,
+    releaseStagedObjects,
+    rollbackUncommittedMedia,
+    stageReplacement,
+    type StagedObject,
+} from './replaceMedia';
 import {
     loadAlbumIndex,
     publicAlbumId,
@@ -283,6 +291,8 @@ export const createMusicRouter = ({
     /**
      * @route PATCH /api/music/tracks/:id
      * @description Правка текста и, по желанию, замена MP3 или обложки.
+     * Новые байты пишутся в новый ключ. Предыдущий объект удаляется только после save,
+     * чтобы прежний `?v=` не начал отдавать чужие байты, если база не сохранилась.
      * @access super_admin
      */
     router.patch('/tracks/:id', ...superAdmin, async (req, res) => {
@@ -331,7 +341,11 @@ export const createMusicRouter = ({
                 return;
             }
         }
-        let nextCover: { key: string; contentType: string; body: Buffer } | null = null;
+        let nextCover: {
+            extension: 'jpg' | 'png' | 'webp';
+            contentType: string;
+            body: Buffer;
+        } | null = null;
         if (parsed.files.cover) {
             const checked = readCover(parsed.files.cover.buffer);
             if (!checked.ok) {
@@ -339,32 +353,61 @@ export const createMusicRouter = ({
                 return;
             }
             nextCover = {
-                key: coverObjectKey(String(track._id), checked.kind.extension),
+                extension: checked.kind.extension,
                 contentType: checked.kind.contentType,
                 body: parsed.files.cover.buffer,
             };
         }
-        const previousCover = track.coverKey;
+        const staged: StagedObject[] = [];
+        const trackId = String(track._id);
         try {
             if (parsed.files.audio) {
-                await objectStorage.put(track.audioKey, parsed.files.audio.buffer, 'audio/mpeg');
+                const nextVersion = bumpMediaVersion(track.audioVersion);
+                const nextKey = versionedAudioObjectKey(trackId, nextVersion);
+                await stageReplacement(
+                    objectStorage,
+                    staged,
+                    nextKey,
+                    track.audioKey,
+                    parsed.files.audio.buffer,
+                    'audio/mpeg',
+                );
+                track.audioKey = nextKey;
                 track.audioBytes = parsed.files.audio.buffer.length;
-                track.audioVersion = bumpMediaVersion(track.audioVersion);
+                track.audioVersion = nextVersion;
             }
             if (nextCover) {
-                await objectStorage.put(nextCover.key, nextCover.body, nextCover.contentType);
-                if (previousCover && previousCover !== nextCover.key) {
-                    await objectStorage.delete(previousCover);
-                }
-                track.coverKey = nextCover.key;
+                const nextVersion = bumpMediaVersion(track.coverVersion);
+                const nextKey = nextTrackCoverKey(
+                    trackId,
+                    nextVersion,
+                    nextCover.extension,
+                    track.coverKey,
+                );
+                await stageReplacement(
+                    objectStorage,
+                    staged,
+                    nextKey,
+                    track.coverKey ?? null,
+                    nextCover.body,
+                    nextCover.contentType,
+                );
+                track.coverKey = nextKey;
                 track.coverContentType = nextCover.contentType;
-                track.coverVersion = bumpMediaVersion(track.coverVersion);
+                track.coverVersion = nextVersion;
             }
             track.title = text.value.title;
             track.credits = text.value.credits;
             track.description = text.value.description;
             track.updatedBy = req.dbUser!._id;
             await track.save();
+            if (staged.length > 0) {
+                await releaseStagedObjects(
+                    objectStorage,
+                    staged,
+                    referencedMediaKeys(track.audioKey, track.coverKey),
+                );
+            }
             if (albumField !== null) {
                 const placed = await placeTrackInAlbum(track._id, albumField || null);
                 if (!placed.ok) {
@@ -376,7 +419,13 @@ export const createMusicRouter = ({
             res.json({ track: toManageTrack(track, albums.get(String(track._id)) ?? null) });
         } catch (err) {
             console.error('Music update failed:', err);
-            res.status(500).json({ message: 'Не удалось обновить запись.' });
+            await rollbackUncommittedMedia(objectStorage, staged, async () => {
+                const fresh = await MusicTrack.findById(track._id);
+                return referencedMediaKeys(fresh?.audioKey, fresh?.coverKey);
+            });
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось обновить запись.' });
+            }
         }
     });
 
