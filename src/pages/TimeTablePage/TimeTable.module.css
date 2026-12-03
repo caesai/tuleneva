@@ -1,3 +1,12 @@
+/**
+ * @file Колонка расписания ровно в видимый экран.
+ * 100vh на iOS выше окна, из-за этого часы и кнопка брони уезжали под шапку.
+ * Высота — стабильный viewport Telegram, иначе 100dvh. Полоса 200px у музыки
+ * здесь не нужна: у расписания нет обложки над шапкой.
+ * Документ не скроллится: листаются только часы. Календарь не сжимается.
+ * Кнопка брони стоит у нижнего края этой колонки, поверх списка часов,
+ * с отступом под индикатор Home и нижнюю панель Mini App.
+ */
 .timetable {
     margin: 0 auto;
     width: 100%;
@@ -5,20 +14,70 @@
     flex-direction: column;
     justify-content: flex-start;
     align-items: center;
-    gap: 12px;
     box-sizing: border-box;
     padding-right: env(safe-area-inset-right, 0px);
     padding-left: env(safe-area-inset-left, 0px);
     background: #fff;
     color: #111;
-    min-height: 100vh;
+    height: 100vh;
+    height: 100dvh;
+    height: var(--tg-viewport-stable-height, 100dvh);
+    min-height: 0;
+    overflow: hidden;
+    --schedule-bottom-inset: calc(
+        max(env(safe-area-inset-bottom, 0px), var(--tg-viewport-safe-area-inset-bottom, 0px))
+        + var(--tg-viewport-content-safe-area-inset-bottom, 0px)
+    );
+}
+
+:global(html):has(.timetable),
+:global(body):has(.timetable) {
+    height: 100%;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.headerSlot {
+    flex-shrink: 0;
+    align-self: stretch;
+    width: 100%;
 }
 
 .schedule {
+    position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
     width: 360px;
     max-width: 100%;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+}
+
+.calendarPane {
+    flex: 0 0 auto;
+}
+
+.dayColumn {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.hoursScroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-x: hidden;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-bottom: var(--schedule-bottom-inset, 0px);
+}
+
+/* 8 + 44 + 8 и рамка 1px — высота полосы брони без нижнего отступа. */
+.scheduleWithDock .hoursScroll {
+    padding-bottom: calc(61px + var(--schedule-bottom-inset, 0px));
 }
 
 .headerButton {
@@ -45,15 +104,6 @@
     text-align: center;
     margin-bottom: 1em;
     font-size: 16px;
-}
-
-.card {
-    position: relative;
-    background-color: white;
-    color: black;
-    width: 360px;
-    max-width: 100%;
-    box-sizing: border-box;
 }
 
 .cardLoader {
@@ -115,15 +165,6 @@
     height: 44px;
 }
 
-.bookingButtonContainer {
-    text-align: center;
-
-    button {
-        width: 100%;
-        margin-bottom: 1em;
-    }
-}
-
 .tabLoader {
     position: absolute;
     top: 0;
@@ -140,29 +181,6 @@
 
 .tabContent {
     transition: opacity 0.35s ease-out;
-}
-
-.confirmButton,
-.cancelButton {
-    padding: 10px 20px;
-    border: none;
-    border-radius: 8px;
-    cursor: pointer;
-    font-weight: bold;
-    flex: 1;
-}
-
-.confirmButton {
-    min-height: 44px;
-    background-color: #111;
-    color: #fff;
-}
-
-.cancelButton {
-    min-height: 44px;
-    background-color: #fff;
-    color: #8f2d2d;
-    border: 1px solid #8f2d2d;
 }
 
 @keyframes fadeIn {

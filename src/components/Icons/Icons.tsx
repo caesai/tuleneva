@@ -130,6 +130,18 @@ export const ShieldIcon: React.FC<IconProps> = ({ className }) => (
 );
 
 /**
+ * Замок закрытого дня. Тот же контур, что у почты и щита.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const LockIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <rect x="5" y="11" width="14" height="9" rx="2" />
+        <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+    </LineIcon>
+);
+
+/**
  * Крестик закрытия. Тот же контур 1.75, без заливки.
  * @param props.className Размер
  * @returns SVG
