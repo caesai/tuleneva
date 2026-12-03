@@ -3,6 +3,9 @@
  */
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
+import sharp from 'sharp';
+import { forgetCoverThumb } from '../../music/coverImage';
+import { noisyJpeg } from '../helpers/largeCover';
 import { PublicMusicListSchema, PublicMusicTrackSchema } from '../../../shared/contracts/music';
 import MusicEvent from '../../models/MusicEvent';
 import MusicTrack from '../../models/MusicTrack';
@@ -17,6 +20,27 @@ import {
 } from '../helpers/testApp';
 
 const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(32, 1)]);
+
+/**
+ * Читает объект теста целиком.
+ * @param storage Память
+ * @param key Ключ
+ * @returns Байты
+ */
+const readObject = async (
+    storage: { open: (key: string) => Promise<{ stream: AsyncIterable<Buffer | Uint8Array> } | null> },
+    key: string,
+): Promise<Buffer> => {
+    const opened = await storage.open(key);
+    if (!opened) {
+        throw new Error(`нет объекта ${key}`);
+    }
+    const chunks: Buffer[] = [];
+    for await (const chunk of opened.stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+};
 
 describe('music API', () => {
     let app;
@@ -327,6 +351,82 @@ describe('music API', () => {
         expect(freshCover.status).toBe(200);
         expect(freshCover.headers['cache-control']).toBe('public, max-age=31536000, immutable');
         expect(freshCover.body[10]).toBe(7);
+    });
+
+    it('хранит ужатую обложку и отдаёт списку превью, даже если в хранилище полный файл', async () => {
+        const superAdmin = await seedUser({ role: 'super_admin' });
+        const large = await noisyJpeg(1500, 2);
+        const created = await upload(superAdmin).attach('cover', large, {
+            filename: 'wide.jpg',
+            contentType: 'image/jpeg',
+        });
+        expect(created.status).toBe(201);
+        const id = created.body.track.id as string;
+        expect(created.body.track.coverVersion).toBe(1);
+
+        const storedKey = `music/${id}/cover.jpg`;
+        const stored = await readObject(storage, storedKey);
+        const storedMeta = await sharp(stored).metadata();
+        expect(storedMeta.width).toBeLessThanOrEqual(1200);
+        expect(storedMeta.height).toBeLessThanOrEqual(1200);
+        expect(stored.length).toBeLessThan(large.length);
+
+        expect((await request(app).get(`/api/music/tracks/${id}/thumb?v=1`)).status).toBe(404);
+
+        await request(app).post(`/api/music/tracks/${id}/publish`).set(authHeader(superAdmin));
+        const cover = await request(app).get(`/api/music/tracks/${id}/cover?v=1`);
+        expect(cover.status).toBe(200);
+        expect(cover.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(cover.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(Buffer.from(cover.body).equals(stored)).toBe(true);
+
+        const replacement = await noisyJpeg(1500, 9);
+        const replaced = await request(app)
+            .patch(`/api/music/tracks/${id}`)
+            .set(authHeader(superAdmin))
+            .field('title', 'Ночь')
+            .field('credits', 'Север')
+            .attach('cover', replacement, { filename: 'next.jpg', contentType: 'image/jpeg' });
+        expect(replaced.status).toBe(200);
+        expect(replaced.body.track.id).toBe(id);
+        expect(replaced.body.track.coverVersion).toBe(2);
+        const nextKey = `music/${id}/cover.2.jpg`;
+        expect((await MusicTrack.findById(id))?.coverKey).toBe(nextKey);
+        expect(await storage.open(storedKey)).toBeNull();
+        const nextStored = await readObject(storage, nextKey);
+        const nextMeta = await sharp(nextStored).metadata();
+        expect(nextMeta.width).toBeLessThanOrEqual(1200);
+        expect(nextStored.length).toBeLessThan(replacement.length);
+        const versioned = await request(app).get(`/api/music/tracks/${id}/cover?v=2`);
+        expect(versioned.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        expect(Buffer.from(versioned.body).equals(nextStored)).toBe(true);
+
+        await storage.put(nextKey, large, 'image/jpeg');
+        forgetCoverThumb(nextKey, 2);
+        const openedKeys: string[] = [];
+        const originalOpen = storage.open.bind(storage);
+        storage.open = async (key: string, range?) => {
+            openedKeys.push(key);
+            return originalOpen(key, range);
+        };
+        const thumb = await request(app).get(`/api/music/tracks/${id}/thumb?v=2`);
+        expect(thumb.status).toBe(200);
+        expect(thumb.headers['content-type']).toMatch(/image\/jpeg/);
+        expect(thumb.headers['cache-control']).toBe('public, max-age=31536000, immutable');
+        const thumbMeta = await sharp(thumb.body).metadata();
+        expect(thumbMeta.width).toBeLessThanOrEqual(128);
+        expect(thumbMeta.height).toBeLessThanOrEqual(128);
+        expect(thumb.body.length).toBeLessThan(large.length / 5);
+        expect(Buffer.from(thumb.body).equals(large)).toBe(false);
+        expect(openedKeys).toEqual([nextKey]);
+        expect((await readObject(storage, nextKey)).equals(large)).toBe(true);
+
+        openedKeys.length = 0;
+        const again = await request(app).get(`/api/music/tracks/${id}/thumb?v=2`);
+        expect(again.status).toBe(200);
+        expect(Buffer.from(again.body).equals(Buffer.from(thumb.body))).toBe(true);
+        expect(openedKeys).toEqual([]);
+        storage.open = originalOpen;
     });
 
     it('без хранилища загрузка отвечает 503', async () => {

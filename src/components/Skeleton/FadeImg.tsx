@@ -1,3 +1,7 @@
+/**
+ * @file Обложка в рамке. Кадр абсолютный, поэтому рамка сама обрезает его:
+ * иначе на iOS он рисуется поверх липкой шапки.
+ */
 import { useState, type FC, type ImgHTMLAttributes } from 'react';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion';
 import css from './skeleton.module.css';

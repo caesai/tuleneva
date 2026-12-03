@@ -6,7 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import {
-    collectionCoverUrl,
+    collectionCoverThumbUrl,
     deleteCollection,
     deleteMusicTrack,
     fetchManageCollections,
@@ -16,6 +16,7 @@ import {
     publishCollection,
     publishMusicTrack,
     trackAudioUrl,
+    trackCoverThumbUrl,
     trackCoverUrl,
     unpublishCollection,
     unpublishMusicTrack,
@@ -512,7 +513,7 @@ export const AdminMusicPage: React.FC = () => {
                             return (
                                 <li key={track.id} className={css.row}>
                                     <CoverThumb
-                                        src={track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : null}
+                                        src={track.hasCover ? trackCoverThumbUrl(track.id, track.coverVersion) : null}
                                         draft={!published}
                                     />
                                     <div className={css.rowMain}>
@@ -594,7 +595,7 @@ export const AdminMusicPage: React.FC = () => {
                             return (
                                 <li key={collection.id} className={css.row}>
                                     <CoverThumb
-                                        src={collection.hasCover ? collectionCoverUrl(collection.id, collection.coverVersion) : null}
+                                        src={collection.hasCover ? collectionCoverThumbUrl(collection.id, collection.coverVersion) : null}
                                         draft={!published}
                                     />
                                     <div className={css.rowMain}>

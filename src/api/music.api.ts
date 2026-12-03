@@ -93,6 +93,16 @@ export const trackCoverUrl = (id: string, version?: number | null): string => (
 );
 
 /**
+ * Квадрат обложки записи для строки списка. Не качает полный кадр.
+ * @param id Идентификатор записи
+ * @param version coverVersion. Нет поля — 0
+ * @returns Путь с версией байтов
+ */
+export const trackCoverThumbUrl = (id: string, version?: number | null): string => (
+    `/api/music/tracks/${id}/thumb?${mediaVersionQuery(version)}`
+);
+
+/**
  * Обложка альбома или плейлиста.
  * @param id Идентификатор подборки
  * @param version coverVersion. Нет поля — 0
@@ -100,6 +110,16 @@ export const trackCoverUrl = (id: string, version?: number | null): string => (
  */
 export const collectionCoverUrl = (id: string, version?: number | null): string => (
     `/api/music/collections/${id}/cover?${mediaVersionQuery(version)}`
+);
+
+/**
+ * Квадрат обложки альбома или плейлиста для строки списка.
+ * @param id Идентификатор подборки
+ * @param version coverVersion. Нет поля — 0
+ * @returns Путь с версией байтов
+ */
+export const collectionCoverThumbUrl = (id: string, version?: number | null): string => (
+    `/api/music/collections/${id}/thumb?${mediaVersionQuery(version)}`
 );
 
 /**

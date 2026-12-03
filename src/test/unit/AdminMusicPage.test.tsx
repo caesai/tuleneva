@@ -63,7 +63,9 @@ vi.mock('@/api/music.api.ts', () => ({
     fetchTrackBlob: vi.fn(),
     trackAudioUrl: (id: string, version?: number) => `/api/music/tracks/${id}/audio?v=${version ?? 0}`,
     trackCoverUrl: (id: string, version?: number) => `/api/music/tracks/${id}/cover?v=${version ?? 0}`,
+    trackCoverThumbUrl: (id: string, version?: number) => `/api/music/tracks/${id}/thumb?v=${version ?? 0}`,
     collectionCoverUrl: (id: string, version?: number) => `/api/music/collections/${id}/cover?v=${version ?? 0}`,
+    collectionCoverThumbUrl: (id: string, version?: number) => `/api/music/collections/${id}/thumb?v=${version ?? 0}`,
 }));
 
 describe('AdminMusicPage', () => {
@@ -174,7 +176,7 @@ describe('AdminMusicPage', () => {
         await waitFor(() => {
             expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:draft-cover');
         });
-        expect(fetchTrackBlob).toHaveBeenCalledWith('/api/music/tracks/t1/cover?v=2');
+        expect(fetchTrackBlob).toHaveBeenCalledWith('/api/music/tracks/t1/thumb?v=2');
         draft.unmount();
         expect(revoke).toHaveBeenCalledWith('blob:draft-cover');
 
@@ -198,7 +200,7 @@ describe('AdminMusicPage', () => {
             </MemoryRouter>,
         );
         expect(await screen.findByText('День')).toBeInTheDocument();
-        expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/music/tracks/t2/cover?v=4');
+        expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/music/tracks/t2/thumb?v=4');
         expect(fetchTrackBlob).not.toHaveBeenCalled();
         revoke.mockRestore();
     });

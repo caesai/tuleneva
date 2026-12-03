@@ -194,6 +194,7 @@ export const MusicPage: React.FC = () => {
                 title="Музыка"
                 backTo={trackId ? '/music' : undefined}
                 backLabel="Вся музыка"
+                holdTop
             >
                 {track ? (
                     <SharePageButton

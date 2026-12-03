@@ -5,7 +5,7 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { LinkIcon, MusicNoteIcon } from '@/components/Icons/Icons.tsx';
 import { PauseIcon, PlayIcon } from '@/components/TrackPlayer/PlayerIcons.tsx';
-import { trackCoverUrl } from '@/api/music.api.ts';
+import { trackCoverThumbUrl } from '@/api/music.api.ts';
 import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
 import type { IMusicTrack } from '@/types/music.types.ts';
 import { isPlaceholderCredit } from './credits.ts';
@@ -42,7 +42,7 @@ export const TrackRows: React.FC<TrackRowsProps> = ({
     <ul className={css.list}>
         {tracks.map((track) => {
             const current = track.id === currentId;
-            const cover = track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : fallbackCoverUrl;
+            const cover = track.hasCover ? trackCoverThumbUrl(track.id, track.coverVersion) : fallbackCoverUrl;
             return (
                 <li key={track.id} className={current ? css.itemCurrent : css.item}>
                     <button
