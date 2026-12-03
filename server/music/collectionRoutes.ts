@@ -11,6 +11,7 @@ import { replaceCollectionTracks } from './collectionMembership';
 import { COVER_MAX_BYTES } from './musicLimits';
 import { sendShareJpeg } from '../seo/shareImage';
 import { bumpMediaVersion, storedMediaVersion } from './mediaVersion';
+import { acceptUploadedCover, sendCoverThumb } from './coverImage';
 import { isVersionedMediaRequest, sendStoredObject } from './musicMedia';
 import {
     nextCollectionCoverKey,
@@ -28,7 +29,7 @@ import {
     toManageTrack,
     toPublicTrack,
 } from './musicPresenter';
-import { parseCollectionText, readCover } from './musicValidation';
+import { parseCollectionText } from './musicValidation';
 import { parseMultipart } from './parseMultipart';
 
 interface CollectionRouteOptions {
@@ -275,16 +276,12 @@ export const registerCollectionRoutes = (
             if (rejectIfNoStorage(res) || !objectStorage) {
                 return;
             }
-            const checked = readCover(parsed.files.cover.buffer);
+            const checked = await acceptUploadedCover(parsed.files.cover.buffer);
             if (!checked.ok) {
                 res.status(400).json({ message: checked.message });
                 return;
             }
-            nextCover = {
-                extension: checked.kind.extension,
-                contentType: checked.kind.contentType,
-                body: parsed.files.cover.buffer,
-            };
+            nextCover = checked.cover;
         }
         const staged: StagedObject[] = [];
         try {
@@ -464,6 +461,48 @@ export const registerCollectionRoutes = (
             console.error('Collection cover failed:', err);
             if (!res.headersSent) {
                 res.status(500).json({ message: 'Не удалось отдать файл.' });
+            }
+        }
+    });
+
+    /**
+     * @route GET /api/music/collections/:id/thumb
+     * @description Квадрат для списка. Собирается из сохранённой обложки, в том числе старой полной.
+     * Черновик — только super_admin. `?v=` кэшируется так же, как у обложки.
+     */
+    router.get('/collections/:id/thumb', optionalAuthenticate, async (req, res) => {
+        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
+            res.status(404).json({ message: 'Подборка не найдена.' });
+            return;
+        }
+        const collection = visibleCollection(
+            await MusicCollection.findById(routeParam(req.params.id)),
+            req.dbUser?.role,
+        );
+        if (!collection?.coverKey) {
+            res.status(404).json({ message: 'Файл не найден.' });
+            return;
+        }
+        if (!objectStorage) {
+            rejectIfNoStorage(res);
+            return;
+        }
+        try {
+            const sent = await sendCoverThumb(
+                req,
+                res,
+                objectStorage,
+                collection.coverKey,
+                storedMediaVersion(collection.coverVersion),
+                collection.status === 'published',
+            );
+            if (!sent && !res.headersSent) {
+                res.status(404).json({ message: 'Файл не найден.' });
+            }
+        } catch (err) {
+            console.error('Collection cover thumb failed:', err);
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось собрать превью.' });
             }
         }
     });

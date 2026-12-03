@@ -16,6 +16,7 @@ import { registerCollectionRoutes } from './collectionRoutes';
 import { AUDIO_MAX_BYTES } from './musicLimits';
 import { sendShareJpeg } from '../seo/shareImage';
 import { bumpMediaVersion, storedMediaVersion } from './mediaVersion';
+import { acceptUploadedCover, sendCoverThumb } from './coverImage';
 import { isVersionedMediaRequest, parseRangeHeader, sendStoredObject } from './musicMedia';
 import {
     nextTrackCoverKey,
@@ -31,7 +32,7 @@ import {
     toManageTrack,
     toPublicTrack,
 } from './musicPresenter';
-import { isMp3, parseMusicText, readCover } from './musicValidation';
+import { isMp3, parseMusicText } from './musicValidation';
 import { parseMultipart } from './parseMultipart';
 
 export { parseRangeHeader };
@@ -202,16 +203,12 @@ export const createMusicRouter = ({
             body: Buffer;
         } | null = null;
         if (parsed.files.cover) {
-            const checked = readCover(parsed.files.cover.buffer);
+            const checked = await acceptUploadedCover(parsed.files.cover.buffer);
             if (!checked.ok) {
                 res.status(400).json({ message: checked.message });
                 return;
             }
-            cover = {
-                extension: checked.kind.extension,
-                contentType: checked.kind.contentType,
-                body: parsed.files.cover.buffer,
-            };
+            cover = checked.cover;
         }
 
         const id = new mongoose.Types.ObjectId();
@@ -347,16 +344,12 @@ export const createMusicRouter = ({
             body: Buffer;
         } | null = null;
         if (parsed.files.cover) {
-            const checked = readCover(parsed.files.cover.buffer);
+            const checked = await acceptUploadedCover(parsed.files.cover.buffer);
             if (!checked.ok) {
                 res.status(400).json({ message: checked.message });
                 return;
             }
-            nextCover = {
-                extension: checked.kind.extension,
-                contentType: checked.kind.contentType,
-                body: parsed.files.cover.buffer,
-            };
+            nextCover = checked.cover;
         }
         const staged: StagedObject[] = [];
         const trackId = String(track._id);
@@ -564,6 +557,48 @@ export const createMusicRouter = ({
      * @description Обложка. Черновик — только super_admin.
      */
     router.get('/tracks/:id/cover', optionalAuthenticate, sendMedia('cover'));
+
+    /**
+     * @route GET /api/music/tracks/:id/thumb
+     * @description Квадрат для списка. Собирается из сохранённой обложки, в том числе старой полной.
+     * Черновик — только super_admin. `?v=` кэшируется так же, как у обложки.
+     */
+    router.get('/tracks/:id/thumb', optionalAuthenticate, async (req, res) => {
+        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
+            res.status(404).json({ message: 'Запись не найдена.' });
+            return;
+        }
+        const track = visibleTrack(
+            await MusicTrack.findById(routeParam(req.params.id)),
+            req.dbUser?.role,
+        );
+        if (!track?.coverKey) {
+            res.status(404).json({ message: 'Файл не найден.' });
+            return;
+        }
+        if (!objectStorage) {
+            rejectIfNoStorage(res);
+            return;
+        }
+        try {
+            const sent = await sendCoverThumb(
+                req,
+                res,
+                objectStorage,
+                track.coverKey,
+                storedMediaVersion(track.coverVersion),
+                track.status === 'published',
+            );
+            if (!sent && !res.headersSent) {
+                res.status(404).json({ message: 'Файл не найден.' });
+            }
+        } catch (err) {
+            console.error('Music cover thumb failed:', err);
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось собрать превью.' });
+            }
+        }
+    });
 
     /**
      * @route GET /api/music/tracks/:id/og.jpg

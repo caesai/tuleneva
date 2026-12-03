@@ -6,6 +6,7 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
+import headerCss from '@/components/AppHeader/AppHeader.module.css';
 import { MusicCollectionPage } from '@/pages/MusicPage/MusicCollectionPage.tsx';
 import { MusicPage } from '@/pages/MusicPage/MusicPage.tsx';
 import { fetchCollection, fetchMusicCatalog, fetchPublishedTrack } from '@/api/music.api.ts';
@@ -20,7 +21,9 @@ vi.mock('@/api/music.api.ts', () => ({
     fetchCollection: vi.fn(),
     trackAudioUrl: (id: string, version?: number) => `/api/music/tracks/${id}/audio?v=${version ?? 0}`,
     trackCoverUrl: (id: string, version?: number) => `/api/music/tracks/${id}/cover?v=${version ?? 0}`,
+    trackCoverThumbUrl: (id: string, version?: number) => `/api/music/tracks/${id}/thumb?v=${version ?? 0}`,
     collectionCoverUrl: (id: string, version?: number) => `/api/music/collections/${id}/cover?v=${version ?? 0}`,
+    collectionCoverThumbUrl: (id: string, version?: number) => `/api/music/collections/${id}/thumb?v=${version ?? 0}`,
 }));
 
 const renderMusic = (
@@ -65,6 +68,7 @@ describe('MusicPage', () => {
         vi.mocked(fetchMusicCatalog).mockResolvedValue({ collections: [], singles: [] });
         renderMusic();
         expect(await screen.findByText(/Пока здесь тихо/)).toBeInTheDocument();
+        expect(screen.getByRole('heading', { name: 'Музыка' }).closest('header')).toHaveClass(headerCss.barHold);
         expect(screen.queryByText(/Слушать можно без входа/)).not.toBeInTheDocument();
         expect(play).not.toHaveBeenCalled();
         expect(screen.queryByRole('link', { name: 'Расписание' })).not.toBeInTheDocument();
@@ -144,7 +148,9 @@ describe('MusicPage', () => {
         expect(screen.getByRole('link', { name: 'Вся музыка' })).toHaveAttribute('href', '/music');
         expect(screen.getByRole('button', { name: 'Поделиться' })).toBeInTheDocument();
         expect(screen.queryByText('Студия')).not.toBeInTheDocument();
-        expect(document.querySelectorAll('img[src="/api/music/collections/alb/cover?v=0"]').length).toBeGreaterThan(1);
+        expect(screen.getByRole('heading', { name: 'Музыка' }).closest('header')).toHaveClass(headerCss.barHold);
+        expect(document.querySelectorAll('img[src="/api/music/collections/alb/cover?v=0"]')).toHaveLength(1);
+        expect(document.querySelectorAll('img[src="/api/music/collections/alb/thumb?v=0"]')).toHaveLength(2);
         expect(screen.getByText('Альбом')).toBeInTheDocument();
         expect(play).not.toHaveBeenCalled();
         expect(screen.getByRole('img', { name: 'Обложка «Север»' })).toHaveAttribute(

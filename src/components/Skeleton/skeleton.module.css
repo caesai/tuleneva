@@ -21,6 +21,11 @@
     display: block;
     overflow: hidden;
     background: #f3f3f3;
+    /* Абсолютный кадр в WebKit вылезает из overflow и ложится на липкую шапку. */
+    isolation: isolate;
+    z-index: 0;
+    contain: paint;
+    transform: translateZ(0);
 }
 
 .photo {

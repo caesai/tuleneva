@@ -7,6 +7,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import {
+    collectionCoverThumbUrl,
     collectionCoverUrl,
     fetchCollection,
     trackAudioUrl,
@@ -162,7 +163,7 @@ export const MusicCollectionPage: React.FC = () => {
 
     return (
         <main className={css.shell}>
-            <AppHeader title="Музыка" backTo="/music" backLabel="Вся музыка">
+            <AppHeader title="Музыка" backTo="/music" backLabel="Вся музыка" holdTop>
                 {collection ? (
                     <SharePageButton
                         title={`${collection.title} — Тюленева 25`}
@@ -214,7 +215,7 @@ export const MusicCollectionPage: React.FC = () => {
                             tracks={tracks}
                             currentId={trackId}
                             playing={playing}
-                            fallbackCoverUrl={collection.hasCover ? collectionCoverUrl(collection.id, collection.coverVersion) : null}
+                            fallbackCoverUrl={collection.hasCover ? collectionCoverThumbUrl(collection.id, collection.coverVersion) : null}
                             onSelect={setTrackId}
                             onPress={pressRow}
                         />
