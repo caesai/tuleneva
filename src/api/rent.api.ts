@@ -1,6 +1,6 @@
 /**
  * @file Журнал аренды. Участник ходит в `/api/rent/me`, админ — в `/api/rent/admin`.
- * Оплаты онлайн нет: админ отмечает принятые рубли или списание.
+ * Оплаты онлайн нет: админ отмечает принятые рубли, списание или удаление.
  */
 import { DEV_URL, getAuthHeaders } from '@/api/base.api.ts';
 
@@ -77,14 +77,79 @@ export const APIAddRentContributor = async (body: {
 );
 
 /**
- * Убирает человека из будущих месяцев. Уже открытый месяц остаётся.
+ * Убирает человека из будущих месяцев.
+ * С `eraseHistory` также стирает его начисления, платежи и списания.
  * @param userId Id пользователя
+ * @param options Оставить историю или стереть её
  * @returns Ответ DELETE /api/rent/admin/contributors/:userId
  */
-export const APIRemoveRentContributor = async (userId: string): Promise<Response> => (
+export const APIRemoveRentContributor = async (
+    userId: string,
+    options?: { eraseHistory?: boolean },
+): Promise<Response> => (
     fetch(`${rentUrl}/admin/contributors/${userId}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
+        body: JSON.stringify({ eraseHistory: options?.eraseHistory === true }),
+    })
+);
+
+/**
+ * Сохраняет цель аренды студии целиком с указанного месяца.
+ * @param body Рубли и месяц YYYY-MM
+ * @returns Ответ PUT /api/rent/admin/target
+ */
+export const APISetRentTarget = async (body: {
+    amountRubles: number;
+    effectiveMonth: string;
+}): Promise<Response> => (
+    fetch(`${rentUrl}/admin/target`, {
+        method: 'PUT',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(body),
+    })
+);
+
+/**
+ * Удаляет одну принятую сумму. Остаток месяца пересчитывается на сервере.
+ * @param userId Id участника
+ * @param month Месяц YYYY-MM
+ * @param paymentId Id платежа
+ * @returns Ответ DELETE .../payments/:paymentId
+ */
+export const APIDeleteRentPayment = async (
+    userId: string,
+    month: string,
+    paymentId: string,
+): Promise<Response> => (
+    fetch(`${rentUrl}/admin/charges/${userId}/${month}/payments/${paymentId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+    })
+);
+
+/**
+ * Удаляет месяц вместе с платежами и списанием.
+ * @param userId Id участника
+ * @param month Месяц YYYY-MM
+ * @returns Ответ DELETE .../charges/:userId/:month
+ */
+export const APIDeleteRentMonth = async (userId: string, month: string): Promise<Response> => (
+    fetch(`${rentUrl}/admin/charges/${userId}/${month}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+    })
+);
+
+/**
+ * Очищает начисления, платежи и список платящих. Доля и цель остаются.
+ * @returns Ответ POST /api/rent/admin/reset
+ */
+export const APIResetRentLedger = async (): Promise<Response> => (
+    fetch(`${rentUrl}/admin/reset`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ confirm: true }),
     })
 );
 

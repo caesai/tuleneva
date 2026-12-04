@@ -9,16 +9,23 @@ import { requireDbUser } from '../auth/requireDbUser';
 import {
     AddRentContributorRequestSchema,
     RecordRentPaymentRequestSchema,
+    RemoveRentContributorRequestSchema,
+    ResetRentLedgerRequestSchema,
     SetRentRateRequestSchema,
+    SetRentTargetRequestSchema,
 } from '../../shared/contracts/rent';
 import {
     RentLedgerError,
     addContributor,
+    deleteChargeMonth,
+    deletePayment,
     getAdminLedger,
     getMyLedger,
     recordPayment,
     removeContributor,
+    resetLedger,
     setSharedRate,
+    setStudioTarget,
     waiveMonth,
 } from './ledger';
 
@@ -164,15 +171,30 @@ export const createRentRouter = ({
 
     /**
      * @route DELETE /api/rent/admin/contributors/:userId
-     * @description Будущие месяцы этому человеку не открываются. Текущий остаётся.
+     * @description Будущие месяцы этому человеку не открываются.
+     * Без `eraseHistory` уже открытый месяц остаётся.
+     * С `eraseHistory: true` удаляются его начисления, платежи и списания.
      * @access admin / super_admin
      * @param {string} req.params.userId Id пользователя
+     * @param {boolean} [req.body.eraseHistory] Стереть историю этого человека
      * @returns Журнал
      */
     router.delete('/admin/contributors/:userId', ...admin, async (req, res) => {
         if (!requireDbUser(req, res)) return;
+        const raw = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+            ? req.body
+            : {};
+        const parsed = RemoveRentContributorRequestSchema.safeParse(raw);
+        if (!parsed.success) {
+            res.status(400).json({ message: 'Проверьте, как убрать человека' });
+            return;
+        }
         try {
-            const body = await removeContributor(routeParam(req.params.userId), new Date());
+            const body = await removeContributor(
+                routeParam(req.params.userId),
+                new Date(),
+                parsed.data.eraseHistory === true,
+            );
             res.json(body);
         } catch (err) {
             sendRentError(res, err);
@@ -205,6 +227,103 @@ export const createRentRouter = ({
                 now: new Date(),
             });
             res.json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route PUT /api/rent/admin/target
+     * @description Цель аренды студии целиком. Доли участников не меняет. Прошлый месяц не меняется.
+     * @access admin / super_admin
+     * @param {number} req.body.amountRubles Целые рубли
+     * @param {string} req.body.effectiveMonth YYYY-MM, не раньше текущего
+     * @returns Журнал
+     */
+    router.put('/admin/target', ...admin, async (req, res) => {
+        const dbUser = requireDbUser(req, res);
+        if (!dbUser) return;
+        const parsed = SetRentTargetRequestSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ message: 'Проверьте сумму и месяц' });
+            return;
+        }
+        try {
+            const body = await setStudioTarget({
+                amountRubles: parsed.data.amountRubles,
+                effectiveMonth: parsed.data.effectiveMonth,
+                setBy: String(dbUser._id),
+                now: new Date(),
+            });
+            res.json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route DELETE /api/rent/admin/charges/:userId/:month/payments/:paymentId
+     * @description Удаляет одну принятую сумму. Остаток и статус месяца пересчитываются.
+     * @access admin / super_admin
+     * @param {string} req.params.userId Id участника
+     * @param {string} req.params.month YYYY-MM
+     * @param {string} req.params.paymentId Id платежа
+     * @returns Журнал
+     */
+    router.delete('/admin/charges/:userId/:month/payments/:paymentId', ...admin, async (req, res) => {
+        if (!requireDbUser(req, res)) return;
+        try {
+            const body = await deletePayment({
+                userId: routeParam(req.params.userId),
+                month: routeParam(req.params.month),
+                paymentId: routeParam(req.params.paymentId),
+                now: new Date(),
+            });
+            res.json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route DELETE /api/rent/admin/charges/:userId/:month
+     * @description Удаляет месяц вместе с платежами и списанием. Сам он снова не открывается.
+     * @access admin / super_admin
+     * @param {string} req.params.userId Id участника
+     * @param {string} req.params.month YYYY-MM
+     * @returns Журнал
+     */
+    router.delete('/admin/charges/:userId/:month', ...admin, async (req, res) => {
+        if (!requireDbUser(req, res)) return;
+        try {
+            const body = await deleteChargeMonth({
+                userId: routeParam(req.params.userId),
+                month: routeParam(req.params.month),
+                now: new Date(),
+            });
+            res.json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route POST /api/rent/admin/reset
+     * @description Удаляет начисления, платежи и список платящих.
+     * Доля каждого и цель студии остаются. Без `{ confirm: true }` ничего не стирает.
+     * @access admin / super_admin
+     * @param {true} req.body.confirm Подтверждение очистки
+     * @returns Журнал
+     */
+    router.post('/admin/reset', ...admin, async (req, res) => {
+        if (!requireDbUser(req, res)) return;
+        const parsed = ResetRentLedgerRequestSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ message: 'Подтвердите очистку журнала' });
+            return;
+        }
+        try {
+            res.json(await resetLedger(new Date()));
         } catch (err) {
             sendRentError(res, err);
         }

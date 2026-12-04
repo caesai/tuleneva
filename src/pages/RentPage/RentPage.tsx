@@ -64,7 +64,7 @@ const MonthLine: React.FC<{ month: RentMonthView }> = ({ month }) => (
         </p>
         <p className={css.due}>{formatRentDueLabel(month.month)}</p>
         {month.payments.map((payment) => (
-            <p key={`${payment.recordedAt}-${payment.amountRubles}`} className={css.due}>
+            <p key={payment.id} className={css.due}>
                 {formatRubles(payment.amountRubles)} · {formatPaidOn(payment.recordedAt)}
             </p>
         ))}

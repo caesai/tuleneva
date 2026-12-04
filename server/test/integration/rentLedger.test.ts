@@ -7,6 +7,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import request from 'supertest';
 import RentCharge from '../../models/RentCharge';
 import RentContributor from '../../models/RentContributor';
+import RentRate from '../../models/RentRate';
+import RentSkippedMonth from '../../models/RentSkippedMonth';
+import RentTarget from '../../models/RentTarget';
 import {
     RentAdminResponseSchema,
     RentMeResponseSchema,
@@ -15,12 +18,16 @@ import {
 import { moscowMonthKey } from '../../../shared/rentLedger';
 import {
     addContributor,
+    deleteChargeMonth,
+    deletePayment,
     ensureCurrentCharges,
     getAdminLedger,
     getMyLedger,
     recordPayment,
     removeContributor,
+    resetLedger,
     setSharedRate,
+    setStudioTarget,
     waiveMonth,
 } from '../../rent/ledger';
 import {
@@ -473,6 +480,471 @@ describe('studio rent ledger', () => {
         const before = await RentCharge.countDocuments({ userId: String(anna._id) });
         await ensureCurrentCharges(shiftMonthAfter(month));
         expect(await RentCharge.countDocuments({ userId: String(anna._id) })).toBe(before);
+    });
+
+    it('totals the current month and keeps the studio target that was in force', async () => {
+        const admin = await seedUser({ role: 'admin', first_name: 'Василий' });
+        const anna = await seedUser({ role: 'user', first_name: 'Анна' });
+        const boris = await seedUser({ role: 'user', first_name: 'Борис' });
+        const actorId = String(admin._id);
+        const annaId = String(anna._id);
+        const borisId = String(boris._id);
+
+        await setSharedRate({
+            amountRubles: 10000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: dec3,
+        });
+        await addContributor({ userId: annaId, actorId, waiveCurrentMonth: false, now: dec3 });
+        await addContributor({ userId: borisId, actorId, waiveCurrentMonth: false, now: dec3 });
+        const beforeTarget = await getAdminLedger(dec3);
+        expect(beforeTarget.target).toBeNull();
+        expect(beforeTarget.targets).toEqual([]);
+        expect(beforeTarget.summary).toMatchObject({
+            month: '2026-12',
+            billed: 20000,
+            paid: 0,
+            outstanding: 20000,
+            overdue: 0,
+            targetRubles: null,
+            billedGap: null,
+            paidGap: null,
+        });
+
+        await setStudioTarget({
+            amountRubles: 50000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: dec3,
+        });
+        await recordPayment({
+            userId: annaId,
+            month: '2026-12',
+            amountRubles: 4000,
+            actorId,
+            now: dec3,
+        });
+        expect((await getAdminLedger(dec3)).summary).toEqual({
+            month: '2026-12',
+            billed: 20000,
+            paid: 4000,
+            outstanding: 16000,
+            overdue: 0,
+            targetRubles: 50000,
+            billedGap: 30000,
+            paidGap: 46000,
+        });
+        expect(monthOf(await getAdminLedger(dec3), annaId, '2026-12')?.amountDue).toBe(10000);
+        expect((await getAdminLedger(dec6)).summary).toMatchObject({
+            outstanding: 16000,
+            overdue: 16000,
+            targetRubles: 50000,
+        });
+
+        await waiveMonth({ userId: borisId, month: '2026-12', actorId, now: dec6 });
+        expect((await getAdminLedger(dec6)).summary).toMatchObject({
+            billed: 20000,
+            paid: 4000,
+            outstanding: 6000,
+            overdue: 6000,
+        });
+
+        await setStudioTarget({
+            amountRubles: 70000,
+            effectiveMonth: '2027-02',
+            setBy: actorId,
+            now: jan4,
+        });
+        const january = await getAdminLedger(jan4);
+        expect(january.summary).toMatchObject({ month: '2027-01', targetRubles: 50000 });
+        expect(january.targets.map((target) => target.effectiveMonth)).toEqual(['2026-12', '2027-02']);
+        expect(monthOf(january, annaId, '2027-01')?.amountDue).toBe(10000);
+
+        const february = await getAdminLedger(feb2);
+        expect(february.summary).toMatchObject({ month: '2027-02', targetRubles: 70000, billed: 20000 });
+        await expect(setStudioTarget({
+            amountRubles: 9000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: feb2,
+        })).rejects.toMatchObject({ status: 400 });
+        expect((await getAdminLedger(feb2)).targets
+            .find((target) => target.effectiveMonth === '2026-12')?.amountRubles).toBe(50000);
+
+        const own = await getMyLedger(annaId, feb2);
+        expect(own).not.toHaveProperty('summary');
+        expect(own).not.toHaveProperty('target');
+        expect(own).not.toHaveProperty('targets');
+        expect(own.months.every((entry) => entry.amountDue !== 50000 && entry.amountDue !== 70000)).toBe(true);
+        expect(own.rate?.amountRubles).toBe(10000);
+
+        await RentTarget.init();
+        const indexes = await RentTarget.collection.indexes();
+        expect(indexes.some((index) => index.unique === true && index.key?.effectiveMonth === 1)).toBe(true);
+    });
+
+    it('removes one payment and recomputes a partial, paid, or waived month', async () => {
+        const admin = await seedUser({ role: 'admin', first_name: 'Василий' });
+        const anna = await seedUser({ role: 'user', first_name: 'Анна' });
+        const boris = await seedUser({ role: 'user', first_name: 'Борис' });
+        const actorId = String(admin._id);
+        const annaId = String(anna._id);
+        const borisId = String(boris._id);
+
+        await setSharedRate({
+            amountRubles: 10000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: dec3,
+        });
+        await addContributor({ userId: annaId, actorId, waiveCurrentMonth: false, now: dec3 });
+        await addContributor({ userId: borisId, actorId, waiveCurrentMonth: false, now: dec3 });
+        await recordPayment({
+            userId: annaId,
+            month: '2026-12',
+            amountRubles: 4000,
+            actorId,
+            now: dec3,
+        });
+        const paid = await recordPayment({
+            userId: annaId,
+            month: '2026-12',
+            amountRubles: 6000,
+            actorId,
+            now: dec6,
+        });
+        const full = monthOf(paid, annaId, '2026-12');
+        const first = full?.payments.find((payment) => payment.amountRubles === 4000);
+        const second = full?.payments.find((payment) => payment.amountRubles === 6000);
+        expect(first?.id).toMatch(/^[a-f\d]{24}$/i);
+        expect(second?.id).toMatch(/^[a-f\d]{24}$/i);
+
+        const afterFirst = await deletePayment({
+            userId: annaId,
+            month: '2026-12',
+            paymentId: first?.id ?? '',
+            now: dec6,
+        });
+        expect(monthOf(afterFirst, annaId, '2026-12')).toMatchObject({
+            paid: 6000,
+            outstanding: 4000,
+            status: 'partial',
+            overdue: true,
+            amountDue: 10000,
+        });
+        expect(monthOf(afterFirst, annaId, '2026-12')?.payments.map((payment) => payment.amountRubles)).toEqual([6000]);
+
+        const afterSecond = await deletePayment({
+            userId: annaId,
+            month: '2026-12',
+            paymentId: second?.id ?? '',
+            now: dec6,
+        });
+        expect(monthOf(afterSecond, annaId, '2026-12')).toMatchObject({
+            paid: 0,
+            outstanding: 10000,
+            status: 'unpaid',
+            overdue: true,
+        });
+        await expect(deletePayment({
+            userId: annaId,
+            month: '2026-12',
+            paymentId: first?.id ?? '',
+            now: dec6,
+        })).rejects.toMatchObject({ status: 404 });
+
+        await recordPayment({
+            userId: borisId,
+            month: '2026-12',
+            amountRubles: 3000,
+            actorId,
+            now: dec6,
+        });
+        await waiveMonth({ userId: borisId, month: '2026-12', actorId, now: dec6 });
+        const waived = monthOf(await getAdminLedger(dec6), borisId, '2026-12');
+        const waivedPayment = waived?.payments[0];
+        const afterWaived = await deletePayment({
+            userId: borisId,
+            month: '2026-12',
+            paymentId: waivedPayment?.id ?? '',
+            now: dec6,
+        });
+        expect(monthOf(afterWaived, borisId, '2026-12')).toMatchObject({
+            status: 'waived',
+            paid: 0,
+            outstanding: 0,
+            amountDue: 10000,
+            overdue: false,
+        });
+    });
+
+    it('does not recreate a deleted current month and still opens the next one', async () => {
+        const admin = await seedUser({ role: 'admin', first_name: 'Василий' });
+        const anna = await seedUser({ role: 'user', first_name: 'Анна' });
+        const boris = await seedUser({ role: 'user', first_name: 'Борис' });
+        const actorId = String(admin._id);
+        const annaId = String(anna._id);
+        const borisId = String(boris._id);
+
+        await setSharedRate({
+            amountRubles: 10000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: dec3,
+        });
+        await addContributor({ userId: annaId, actorId, waiveCurrentMonth: false, now: dec3 });
+        await addContributor({ userId: borisId, actorId, waiveCurrentMonth: false, now: dec3 });
+
+        const removed = await deleteChargeMonth({ userId: annaId, month: '2026-12', now: dec3 });
+        expect(monthOf(removed, annaId, '2026-12')).toBeUndefined();
+        expect(monthOf(removed, borisId, '2026-12')?.amountDue).toBe(10000);
+        expect(removed.contributors.find((person) => person.userId === annaId)?.active).toBe(true);
+        expect(removed.summary).toMatchObject({ billed: 10000, paid: 0, outstanding: 10000 });
+
+        const again = await getAdminLedger(dec6);
+        expect(monthOf(again, annaId, '2026-12')).toBeUndefined();
+        expect(await RentCharge.countDocuments({ userId: annaId })).toBe(0);
+        const own = await getMyLedger(annaId, dec6);
+        expect(own.active).toBe(true);
+        expect(own.months.map((entry) => entry.month)).not.toContain('2026-12');
+
+        const january = await getAdminLedger(jan4);
+        expect(monthOf(january, annaId, '2026-12')).toBeUndefined();
+        expect(monthOf(january, annaId, '2027-01')).toMatchObject({ amountDue: 10000, status: 'unpaid' });
+        expect(monthOf(january, borisId, '2026-12')?.amountDue).toBe(10000);
+
+        await RentSkippedMonth.init();
+        const indexes = await RentSkippedMonth.collection.indexes();
+        expect(indexes.some((index) => index.unique === true && index.key?.userId === 1 && index.key?.month === 1)).toBe(true);
+    });
+
+    it('keeps history or erases it without reopening months', async () => {
+        const admin = await seedUser({ role: 'admin', first_name: 'Василий' });
+        const anna = await seedUser({ role: 'user', first_name: 'Анна' });
+        const boris = await seedUser({ role: 'user', first_name: 'Борис' });
+        const actorId = String(admin._id);
+        const annaId = String(anna._id);
+        const borisId = String(boris._id);
+
+        await setSharedRate({
+            amountRubles: 10000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: dec3,
+        });
+        await addContributor({ userId: annaId, actorId, waiveCurrentMonth: false, now: dec3 });
+        await addContributor({ userId: borisId, actorId, waiveCurrentMonth: false, now: dec3 });
+        await recordPayment({
+            userId: annaId,
+            month: '2026-12',
+            amountRubles: 4000,
+            actorId,
+            now: dec3,
+        });
+
+        const kept = await removeContributor(annaId, dec6, false);
+        expect(kept.contributors.find((person) => person.userId === annaId)?.active).toBe(false);
+        expect(monthOf(kept, annaId, '2026-12')?.paid).toBe(4000);
+        expect(monthOf(await getAdminLedger(jan4), annaId, '2027-01')).toBeUndefined();
+        expect(monthOf(await getAdminLedger(jan4), annaId, '2026-12')?.paid).toBe(4000);
+
+        await deleteChargeMonth({ userId: borisId, month: '2026-12', now: dec6 });
+        const erased = await removeContributor(borisId, dec6, true);
+        expect(erased.contributors.find((person) => person.userId === borisId)).toMatchObject({
+            active: false,
+            months: [],
+        });
+        expect(await RentCharge.countDocuments({ userId: borisId })).toBe(0);
+        expect(await RentSkippedMonth.countDocuments({ userId: borisId })).toBe(0);
+        expect(await getMyLedger(borisId, jan4)).toMatchObject({
+            contributor: false,
+            active: false,
+            months: [],
+        });
+        await ensureCurrentCharges(jan4);
+        expect(await RentCharge.countDocuments({ userId: borisId })).toBe(0);
+        expect(await RentCharge.countDocuments({ userId: annaId, month: '2027-01' })).toBe(0);
+
+        await addContributor({ userId: borisId, actorId, waiveCurrentMonth: false, now: jan4 });
+        const back = await getAdminLedger(jan4);
+        expect(monthOf(back, borisId, '2027-01')).toMatchObject({ amountDue: 10000, status: 'unpaid' });
+        expect(monthOf(back, borisId, '2026-12')).toBeUndefined();
+    });
+
+    it('resets charges and the contributor list and keeps the rate and target', async () => {
+        const admin = await seedUser({ role: 'admin', first_name: 'Василий' });
+        const anna = await seedUser({ role: 'user', first_name: 'Анна' });
+        const actorId = String(admin._id);
+        const annaId = String(anna._id);
+
+        await setSharedRate({
+            amountRubles: 10000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: dec3,
+        });
+        await setStudioTarget({
+            amountRubles: 50000,
+            effectiveMonth: '2026-12',
+            setBy: actorId,
+            now: dec3,
+        });
+        await addContributor({ userId: annaId, actorId, waiveCurrentMonth: false, now: dec3 });
+        await recordPayment({
+            userId: annaId,
+            month: '2026-12',
+            amountRubles: 1000,
+            actorId,
+            now: dec3,
+        });
+        await deleteChargeMonth({ userId: annaId, month: '2026-12', now: dec3 });
+
+        const cleared = await resetLedger(dec6);
+        expect(cleared.contributors).toEqual([]);
+        expect(cleared.summary).toMatchObject({
+            billed: 0,
+            paid: 0,
+            outstanding: 0,
+            overdue: 0,
+            targetRubles: 50000,
+            billedGap: 50000,
+            paidGap: 50000,
+        });
+        expect(cleared.rate?.amountRubles).toBe(10000);
+        expect(cleared.target?.amountRubles).toBe(50000);
+        expect(await RentCharge.countDocuments()).toBe(0);
+        expect(await RentContributor.countDocuments()).toBe(0);
+        expect(await RentSkippedMonth.countDocuments()).toBe(0);
+        expect(await RentRate.countDocuments()).toBe(1);
+        expect(await RentTarget.countDocuments()).toBe(1);
+
+        const again = await getAdminLedger(jan4);
+        expect(await RentCharge.countDocuments()).toBe(0);
+        expect(again.summary.billed).toBe(0);
+        expect(again.target?.amountRubles).toBe(50000);
+        expect(await getMyLedger(annaId, dec6)).toMatchObject({
+            contributor: false,
+            active: false,
+            months: [],
+        });
+
+        await addContributor({ userId: annaId, actorId, waiveCurrentMonth: false, now: jan4 });
+        expect(monthOf(await getAdminLedger(jan4), annaId, '2027-01')).toMatchObject({
+            amountDue: 10000,
+            status: 'unpaid',
+        });
+        expect(await RentCharge.countDocuments({ userId: annaId, month: '2026-12' })).toBe(0);
+    });
+
+    it('lets only an admin set the target, delete, and reset', async () => {
+        const app = createTestApp();
+        const admin = await seedUser({ role: 'admin', first_name: 'Василий' });
+        const superAdmin = await seedUser({ role: 'super_admin', first_name: 'Супер' });
+        const anna = await seedUser({ role: 'user', first_name: 'Анна' });
+        const month = moscowMonthKey(new Date());
+        const effective = month < '2026-12' ? '2026-12' : month;
+        const targetBody = { amountRubles: 50000, effectiveMonth: effective };
+        const annaId = String(anna._id);
+
+        expect((await request(app)
+            .put('/api/rent/admin/target')
+            .set(authHeader(anna))
+            .send(targetBody)).status).toBe(403);
+        expect((await request(app)
+            .put('/api/rent/admin/target')
+            .send(targetBody)).status).toBe(401);
+        expect((await request(app)
+            .post('/api/rent/admin/reset')
+            .set(authHeader(anna))
+            .send({ confirm: true })).status).toBe(403);
+        expect((await request(app)
+            .post('/api/rent/admin/reset')
+            .set(authHeader(admin))
+            .send({})).status).toBe(400);
+
+        expect((await request(app)
+            .put('/api/rent/admin/rate')
+            .set(authHeader(admin))
+            .send({ amountRubles: 10000, effectiveMonth: effective })).status).toBe(200);
+
+        const savedTarget = await request(app)
+            .put('/api/rent/admin/target')
+            .set(authHeader(admin))
+            .send(targetBody);
+        expect(savedTarget.status).toBe(200);
+        expect(() => RentAdminResponseSchema.parse(savedTarget.body)).not.toThrow();
+        expect(savedTarget.body.target.amountRubles).toBe(50000);
+        expect(savedTarget.body.summary.targetRubles).toBe(month < '2026-12' ? null : 50000);
+
+        await request(app)
+            .post('/api/rent/admin/contributors')
+            .set(authHeader(admin))
+            .send({ userId: annaId });
+
+        if (month >= '2026-12') {
+            const pay = await request(app)
+                .post(`/api/rent/admin/charges/${annaId}/${month}/payments`)
+                .set(authHeader(admin))
+                .send({ amountRubles: 2500 });
+            expect(pay.status).toBe(200);
+            const paymentId = pay.body.contributors
+                .find((person) => person.userId === annaId)
+                .months[0].payments[0].id as string;
+
+            expect((await request(app)
+                .delete(`/api/rent/admin/charges/${annaId}/${month}/payments/${paymentId}`)
+                .set(authHeader(anna))).status).toBe(403);
+            const deletedPay = await request(app)
+                .delete(`/api/rent/admin/charges/${annaId}/${month}/payments/${paymentId}`)
+                .set(authHeader(admin));
+            expect(deletedPay.status).toBe(200);
+            expect(deletedPay.body.contributors.find((person) => person.userId === annaId).months[0]).toMatchObject({
+                paid: 0,
+                outstanding: 10000,
+                status: 'unpaid',
+            });
+
+            expect((await request(app)
+                .delete(`/api/rent/admin/charges/${annaId}/${month}`)
+                .set(authHeader(anna))).status).toBe(403);
+            const deletedMonth = await request(app)
+                .delete(`/api/rent/admin/charges/${annaId}/${month}`)
+                .set(authHeader(admin));
+            expect(deletedMonth.status).toBe(200);
+            expect(deletedMonth.body.contributors.find((person) => person.userId === annaId).months).toEqual([]);
+
+            const reread = await request(app).get('/api/rent/admin').set(authHeader(admin));
+            expect(reread.body.contributors.find((person) => person.userId === annaId).months).toEqual([]);
+            expect(reread.body.summary.billed).toBe(0);
+
+            const mine = await request(app).get('/api/rent/me').set(authHeader(anna));
+            expect(mine.body.months).toEqual([]);
+            expect(mine.body.summary).toBeUndefined();
+            expect(mine.body.target).toBeUndefined();
+            expect(mine.body.rate?.amountRubles).toBe(10000);
+        }
+
+        const erased = await request(app)
+            .delete(`/api/rent/admin/contributors/${annaId}`)
+            .set(authHeader(admin))
+            .send({ eraseHistory: true });
+        expect(erased.status).toBe(200);
+        expect(erased.body.contributors.find((person) => person.userId === annaId)).toMatchObject({ active: false });
+
+        const reset = await request(app)
+            .post('/api/rent/admin/reset')
+            .set(authHeader(superAdmin))
+            .send({ confirm: true });
+        expect(reset.status).toBe(200);
+        expect(reset.body.contributors).toEqual([]);
+        expect(reset.body.rate.amountRubles).toBe(10000);
+        expect(reset.body.target.amountRubles).toBe(50000);
+
+        const after = await request(app).get('/api/rent/admin').set(authHeader(admin));
+        expect(after.body.contributors).toEqual([]);
+        expect(await RentCharge.countDocuments()).toBe(0);
+        expect(await RentContributor.countDocuments()).toBe(0);
     });
 });
 

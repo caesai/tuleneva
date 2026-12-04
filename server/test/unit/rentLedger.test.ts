@@ -7,10 +7,12 @@ import {
     RENT_LEDGER_START_MONTH,
     applicableRentRate,
     assessRentMonth,
+    formatRentTargetGap,
     formatRubles,
     isRentMonthOverdue,
     moscowMonthKey,
     shiftRentMonth,
+    summarizeRentMonth,
 } from '../../../shared/rentLedger';
 
 describe('rent month status', () => {
@@ -105,5 +107,35 @@ describe('rent month status', () => {
     it('formats whole rubles', () => {
         expect(formatRubles(12000)).toBe('12 000 ₽');
         expect(formatRubles(0)).toBe('0 ₽');
+    });
+
+    it('sums the current month and says how far it is from the studio target', () => {
+        const months = [
+            { month: december, amountDue: 10000, paid: 4000, outstanding: 6000, overdue: true },
+            { month: december, amountDue: 10000, paid: 0, outstanding: 0, overdue: false },
+            { month: '2027-01', amountDue: 15000, paid: 0, outstanding: 15000, overdue: false },
+        ];
+        expect(summarizeRentMonth(december, months, 50000)).toEqual({
+            month: december,
+            billed: 20000,
+            paid: 4000,
+            outstanding: 6000,
+            overdue: 6000,
+            targetRubles: 50000,
+            billedGap: 30000,
+            paidGap: 46000,
+        });
+        expect(summarizeRentMonth(december, months, null)).toMatchObject({
+            targetRubles: null,
+            billedGap: null,
+            paidGap: null,
+            billed: 20000,
+        });
+        expect(summarizeRentMonth(december, months, 15000).billedGap).toBe(-5000);
+        expect(formatRentTargetGap('billed', 30000)).toBe('Начислено меньше цели на 30 000 ₽');
+        expect(formatRentTargetGap('paid', -1000)).toBe('Принято больше цели на 1 000 ₽');
+        expect(formatRentTargetGap('billed', 0)).toBe('Начисления совпадают с целью');
+        expect(formatRentTargetGap('paid', 0)).toBe('Принятое совпадает с целью');
+        expect(formatRentTargetGap('paid', null)).toBe('');
     });
 });

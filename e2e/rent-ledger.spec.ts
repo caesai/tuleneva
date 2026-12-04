@@ -36,6 +36,18 @@ const adminLedger = {
     ledgerStart: '2026-12',
     rate: { amountRubles: 10000, effectiveMonth: '2026-12' },
     rates: [{ amountRubles: 10000, effectiveMonth: '2026-12' }],
+    target: null,
+    targets: [],
+    summary: {
+        month: '2026-12',
+        billed: 20000,
+        paid: 4000,
+        outstanding: 16000,
+        overdue: 6000,
+        targetRubles: null,
+        billedGap: null,
+        paidGap: null,
+    },
     contributors: [
         {
             userId: annaId,

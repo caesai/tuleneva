@@ -2,11 +2,13 @@
  * @file Начисление аренды: один документ на участника и месяц.
  * `amountDue` — ставка, которая действовала, когда месяц открыли
  * или когда её ещё можно было поменять (нет платежей и нет списания).
+ * У платежа есть свой id: по нему админ удаляет одну принятую сумму.
  */
-import mongoose, { type HydratedDocument, type Model } from 'mongoose';
+import mongoose, { type HydratedDocument, type Model, type Types } from 'mongoose';
 
-/** Принятая сумма. */
+/** Принятая сумма. `_id` появляется при записи и нужен для удаления. */
 export interface RentPaymentDoc {
+    _id?: Types.ObjectId;
     amountRubles: number;
     recordedAt: Date;
     recordedBy: string;
@@ -44,7 +46,7 @@ const rentPaymentSchema = new mongoose.Schema(
             required: true,
         },
     },
-    { _id: false },
+    { _id: true },
 );
 
 const rentChargeSchema = new mongoose.Schema(

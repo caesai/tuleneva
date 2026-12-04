@@ -12,8 +12,9 @@ export const rentMonthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 /** Положительная сумма в рублях. */
 export const rentRublesSchema = z.number().int().positive().max(RENT_MAX_RUBLES);
 
-/** Одна принятая сумма без id администратора. */
+/** Одна принятая сумма без id администратора. `id` — сам платёж, чтобы его можно было удалить. */
 export const RentPaymentViewSchema = z.object({
+    id: z.string().regex(/^[a-f\d]{24}$/i),
     amountRubles: rentRublesSchema,
     recordedAt: z.string().min(10),
 }).strict();
@@ -59,6 +60,18 @@ export const RentContributorViewSchema = z.object({
     months: z.array(RentMonthViewSchema),
 }).strict();
 
+/** Итоги текущего месяца и сравнение с целью студии. */
+export const RentCurrentSummarySchema = z.object({
+    month: rentMonthSchema,
+    billed: z.number().int().nonnegative(),
+    paid: z.number().int().nonnegative(),
+    outstanding: z.number().int().nonnegative(),
+    overdue: z.number().int().nonnegative(),
+    targetRubles: rentRublesSchema.nullable(),
+    billedGap: z.number().int().nullable(),
+    paidGap: z.number().int().nullable(),
+}).strict();
+
 /** Полный журнал для admin / super_admin. */
 export const RentAdminResponseSchema = z.object({
     currentMonth: rentMonthSchema,
@@ -66,6 +79,9 @@ export const RentAdminResponseSchema = z.object({
     ledgerStart: z.literal(RENT_LEDGER_START_MONTH),
     rate: RentRateViewSchema.nullable(),
     rates: z.array(RentRateViewSchema),
+    target: RentRateViewSchema.nullable(),
+    targets: z.array(RentRateViewSchema),
+    summary: RentCurrentSummarySchema,
     contributors: z.array(RentContributorViewSchema),
 }).strict();
 
@@ -91,4 +107,23 @@ export const AddRentContributorRequestSchema = z.object({
 /** Частичная или полная оплата. Полная — это остаток целиком. */
 export const RecordRentPaymentRequestSchema = z.object({
     amountRubles: rentRublesSchema,
+}).strict();
+
+/** Цель аренды студии целиком. Месяц не раньше текущего и не раньше декабря 2026. */
+export const SetRentTargetRequestSchema = z.object({
+    amountRubles: rentRublesSchema,
+    effectiveMonth: rentMonthSchema,
+}).strict();
+
+/**
+ * Снятие с будущих месяцев.
+ * `eraseHistory: true` дополнительно стирает начисления, платежи и списания.
+ */
+export const RemoveRentContributorRequestSchema = z.object({
+    eraseHistory: z.boolean().optional(),
+}).strict();
+
+/** Очистка журнала. Без явного confirm маршрут ничего не удаляет. */
+export const ResetRentLedgerRequestSchema = z.object({
+    confirm: z.literal(true),
 }).strict();
