@@ -1,5 +1,5 @@
 /**
- * @file Общая аренда студии: ставка, список платящих и отметки оплаты.
+ * @file Общая аренда студии: доля каждого, цель студии, список платящих и отметки оплаты.
  * Часы репетиций на сумму не влияют. Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
@@ -8,10 +8,14 @@ import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import { APIGetUsers } from '@/api/user.api.ts';
 import {
     APIAddRentContributor,
+    APIDeleteRentMonth,
+    APIDeleteRentPayment,
     APIGetRentAdmin,
     APIRecordRentPayment,
     APIRemoveRentContributor,
+    APIResetRentLedger,
     APISetRentRate,
+    APISetRentTarget,
     APIWaiveRentMonth,
     readRentError,
 } from '@/api/rent.api.ts';
@@ -24,6 +28,7 @@ import {
     formatRentDueLabel,
     formatRentMonthFrom,
     formatRentMonthTitle,
+    formatRentTargetGap,
     formatRubles,
     rentDisplayName,
     rentStatusText,
@@ -38,7 +43,19 @@ type RentDialog =
     | { kind: 'partial'; userId: string; month: string; outstanding: number; name: string }
     | { kind: 'waive'; userId: string; month: string; name: string; title: string }
     | { kind: 'remove'; userId: string; name: string }
+    | { kind: 'deletePayment'; userId: string; month: string; paymentId: string; amount: number; name: string }
+    | { kind: 'deleteMonth'; userId: string; month: string; name: string; title: string }
+    | { kind: 'reset' }
     | null;
+
+/**
+ * Дата платежа по календарю Москвы.
+ * @param iso Метка из журнала
+ * @returns Короткая дата
+ */
+const formatPaidOn = (iso: string): string => (
+    new Date(iso).toLocaleDateString('ru-RU', { timeZone: 'Europe/Moscow' })
+);
 
 /**
  * Целые рубли из поля. Пустое и дробное значение не проходят.
@@ -87,6 +104,8 @@ export const AdminRentPage: React.FC = () => {
     const [notice, setNotice] = useState<string | null>(null);
     const [amount, setAmount] = useState('');
     const [when, setWhen] = useState<'current' | 'next'>('next');
+    const [targetAmount, setTargetAmount] = useState('');
+    const [targetWhen, setTargetWhen] = useState<'current' | 'next'>('next');
     const [candidateId, setCandidateId] = useState('');
     const [waiveOnAdd, setWaiveOnAdd] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -172,6 +191,30 @@ export const AdminRentPage: React.FC = () => {
             : 'Сумма сохранена.');
     };
 
+    const saveTarget = async () => {
+        if (!ledger) {
+            return;
+        }
+        const amountRubles = parseRubles(targetAmount);
+        if (amountRubles == null) {
+            setError('Укажите сумму в целых рублях');
+            return;
+        }
+        const effectiveMonth = ledger.target
+            ? (targetWhen === 'next' ? ledger.nextMonth : ledger.currentMonth)
+            : (ledger.currentMonth < ledger.ledgerStart ? ledger.ledgerStart : ledger.currentMonth);
+        const body = await apply(
+            () => APISetRentTarget({ amountRubles, effectiveMonth }),
+            'Не удалось сохранить цель',
+        ) as RentAdminResponse | null;
+        if (!body) {
+            return;
+        }
+        setLedger(body);
+        setTargetAmount('');
+        setNotice('Цель аренды студии сохранена.');
+    };
+
     const addPerson = async () => {
         if (!candidateId) {
             return;
@@ -245,12 +288,12 @@ export const AdminRentPage: React.FC = () => {
         setNotice('Месяц списан. Уже принятые деньги остаются в истории.');
     };
 
-    const submitRemove = async () => {
+    const submitRemove = async (eraseHistory: boolean) => {
         if (!dialog || dialog.kind !== 'remove') {
             return;
         }
         const body = await apply(
-            () => APIRemoveRentContributor(dialog.userId),
+            () => APIRemoveRentContributor(dialog.userId, { eraseHistory }),
             'Не удалось убрать человека',
         ) as RentAdminResponse | null;
         if (!body) {
@@ -258,41 +301,106 @@ export const AdminRentPage: React.FC = () => {
         }
         setLedger(body);
         setDialog(null);
-        setNotice('Новые месяцы этому человеку не откроются. Уже открытый месяц на месте.');
+        setNotice(eraseHistory
+            ? 'Человек убран из списка, его начисления и платежи удалены.'
+            : 'Новые месяцы этому человеку не откроются. Уже открытый месяц на месте.');
+    };
+
+    const submitDeletePayment = async () => {
+        if (!dialog || dialog.kind !== 'deletePayment') {
+            return;
+        }
+        const body = await apply(
+            () => APIDeleteRentPayment(dialog.userId, dialog.month, dialog.paymentId),
+            'Не удалось удалить платёж',
+        ) as RentAdminResponse | null;
+        if (!body) {
+            return;
+        }
+        setLedger(body);
+        setDialog(null);
+        setNotice('Платёж удалён. Остаток пересчитан.');
+    };
+
+    const submitDeleteMonth = async () => {
+        if (!dialog || dialog.kind !== 'deleteMonth') {
+            return;
+        }
+        const body = await apply(
+            () => APIDeleteRentMonth(dialog.userId, dialog.month),
+            'Не удалось удалить месяц',
+        ) as RentAdminResponse | null;
+        if (!body) {
+            return;
+        }
+        setLedger(body);
+        setDialog(null);
+        setNotice('Месяц удалён и сам не откроется снова.');
+    };
+
+    const submitReset = async () => {
+        const body = await apply(
+            () => APIResetRentLedger(),
+            'Не удалось очистить журнал',
+        ) as RentAdminResponse | null;
+        if (!body) {
+            return;
+        }
+        setLedger(body);
+        setDialog(null);
+        setNotice('Журнал очищен. Доля каждого и цель аренды студии на месте.');
     };
 
     const activeIds = new Set(
         (ledger?.contributors ?? []).filter((person) => person.active).map((person) => person.userId),
     );
     const candidates = users.filter((person) => person._id && !activeIds.has(person._id));
-    const outstanding = (ledger?.contributors ?? []).reduce((sum, person) => sum + person.outstanding, 0);
-    const received = (ledger?.contributors ?? []).reduce(
-        (sum, person) => sum + person.months.reduce((inner, month) => inner + month.paid, 0),
-        0,
-    );
+    const summary = ledger?.summary;
 
     return (
         <div className={css.page}>
             <AppHeader title="Аренда" backTo="/admin" backLabel="К пользователям" />
             <div className={css.shell}>
                 <p className={ui.lead}>
-                    Общая сумма за студию. Платят только те, кого вы добавите.
+                    Взносы за аренду студии. Платят только те, кого вы добавите.
+                    Доля у всех одна, цель студии задаётся отдельно.
                     Часы репетиций на сумму не влияют. Оплата здесь только отмечается.
                 </p>
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
                 {notice ? <p className={ui.lead}>{notice}</p> : null}
                 {loading && !ledger ? <p className={ui.lead}>Загрузка…</p> : null}
-                {ledger ? (
+                {ledger && summary ? (
                     <>
+                        <section className={css.card} aria-label="Итоги месяца">
+                            <h2 className={css.monthTitle}>{formatRentMonthTitle(summary.month)}</h2>
+                            <p className={ui.lead}>По всем, кто в списке, за этот месяц.</p>
+                            <p className={css.totals}>Начислено {formatRubles(summary.billed)}</p>
+                            <p className={css.totals}>Принято {formatRubles(summary.paid)}</p>
+                            <p className={css.totals}>Осталось {formatRubles(summary.outstanding)}</p>
+                            {summary.overdue > 0 ? (
+                                <p className={css.due}>Из них просрочено {formatRubles(summary.overdue)}</p>
+                            ) : null}
+                            {summary.targetRubles == null ? (
+                                <p className={ui.lead}>Цель аренды студии ещё не задана.</p>
+                            ) : (
+                                <>
+                                    <p className={css.totals}>Цель {formatRubles(summary.targetRubles)}</p>
+                                    <p className={css.figures}>{formatRentTargetGap('billed', summary.billedGap)}</p>
+                                    <p className={css.figures}>{formatRentTargetGap('paid', summary.paidGap)}</p>
+                                </>
+                            )}
+                        </section>
+
                         <section className={css.card}>
-                            <h2>Сумма в месяц</h2>
+                            <h2>Доля каждого</h2>
                             <p className={ui.lead}>
+                                Одинаковая сумма с каждого человека в списке.
                                 Начисления {formatRentMonthFrom(ledger.ledgerStart)}. Более ранние месяцы не создаются.
-                                Сумму по умолчанию не подставляем.
+                                Значение по умолчанию не подставляем.
                             </p>
                             {ledger.rate ? (
                                 <p className={css.totals}>
-                                    Сейчас {formatRubles(ledger.rate.amountRubles)} в месяц, {formatRentMonthFrom(ledger.rate.effectiveMonth)}
+                                    Сейчас {formatRubles(ledger.rate.amountRubles)} с человека, {formatRentMonthFrom(ledger.rate.effectiveMonth)}
                                 </p>
                             ) : (
                                 <p className={ui.lead}>Сумма ещё не задана. Пока её нет, начислений нет.</p>
@@ -354,6 +462,76 @@ export const AdminRentPage: React.FC = () => {
                             </form>
                         </section>
 
+                        <section className={css.card} aria-label="Аренда студии целиком">
+                            <h2>Аренда студии целиком</h2>
+                            <p className={ui.lead}>
+                                Сумма, которую взносы должны закрыть. Она может отличаться от доли каждого.
+                                Значение по умолчанию не подставляем. Прошлый месяц хранит свою цель.
+                            </p>
+                            {ledger.target ? (
+                                <p className={css.totals}>
+                                    Сейчас {formatRubles(ledger.target.amountRubles)}, {formatRentMonthFrom(ledger.target.effectiveMonth)}
+                                </p>
+                            ) : (
+                                <p className={ui.lead}>Цель ещё не задана.</p>
+                            )}
+                            {ledger.targets.length > 0 ? (
+                                <ul className={css.rates}>
+                                    {ledger.targets.map((target) => (
+                                        <li key={target.effectiveMonth}>
+                                            {formatRentMonthFrom(target.effectiveMonth)} — {formatRubles(target.amountRubles)}
+                                        </li>
+                                    ))}
+                                </ul>
+                            ) : null}
+                            <form
+                                className={ui.stack}
+                                onSubmit={(event) => {
+                                    event.preventDefault();
+                                    void saveTarget();
+                                }}
+                            >
+                                <label className={ui.label}>
+                                    Цель, ₽
+                                    <input
+                                        className={ui.field}
+                                        inputMode="numeric"
+                                        autoComplete="off"
+                                        value={targetAmount}
+                                        onChange={(event) => setTargetAmount(event.target.value)}
+                                        aria-label="Цель аренды студии, рубли"
+                                    />
+                                </label>
+                                {ledger.target ? (
+                                    <fieldset className={css.choice}>
+                                        <label>
+                                            <input
+                                                type="radio"
+                                                name="rent-target-when"
+                                                checked={targetWhen === 'current'}
+                                                onChange={() => setTargetWhen('current')}
+                                            />
+                                            С этого месяца
+                                        </label>
+                                        <label>
+                                            <input
+                                                type="radio"
+                                                name="rent-target-when"
+                                                checked={targetWhen === 'next'}
+                                                onChange={() => setTargetWhen('next')}
+                                            />
+                                            Со следующего месяца
+                                        </label>
+                                    </fieldset>
+                                ) : null}
+                                <div className={ui.actions}>
+                                    <button type="submit" className={ui.primary} disabled={busy}>
+                                        Сохранить цель
+                                    </button>
+                                </div>
+                            </form>
+                        </section>
+
                         <section className={css.card}>
                             <h2>Кто платит</h2>
                             <p className={ui.lead}>
@@ -403,10 +581,6 @@ export const AdminRentPage: React.FC = () => {
                             )}
                         </section>
 
-                        <p className={css.totals}>
-                            Осталось получить {formatRubles(outstanding)} · принято {formatRubles(received)}
-                        </p>
-
                         {ledger.contributors.length === 0 ? (
                             <p className={ui.lead}>Пока никого. Остальные пользуются студией и аренду не платят.</p>
                         ) : ledger.contributors.map((person) => (
@@ -452,53 +626,117 @@ export const AdminRentPage: React.FC = () => {
                                             {formatRubles(month.outstanding)}
                                         </p>
                                         <p className={css.due}>{formatRentDueLabel(month.month)}</p>
-                                        {month.outstanding > 0 ? (
-                                            <div className={ui.actions}>
-                                                <button
-                                                    type="button"
-                                                    className={ui.primary}
-                                                    disabled={busy}
-                                                    onClick={() => void markPaid(person, month)}
-                                                >
-                                                    Оплачено
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className={ui.secondary}
-                                                    disabled={busy}
-                                                    onClick={() => {
-                                                        setPartialAmount('');
-                                                        setDialog({
-                                                            kind: 'partial',
+                                        {month.payments.length > 0 ? (
+                                            <ul className={css.payments}>
+                                                {month.payments.map((payment) => (
+                                                    <li key={payment.id} className={css.payment}>
+                                                        <span>
+                                                            {formatRubles(payment.amountRubles)}
+                                                            {' · '}
+                                                            {formatPaidOn(payment.recordedAt)}
+                                                        </span>
+                                                        <button
+                                                            type="button"
+                                                            className={ui.secondary}
+                                                            disabled={busy}
+                                                            aria-label={`Удалить платёж ${formatRubles(payment.amountRubles)}`}
+                                                            onClick={() => setDialog({
+                                                                kind: 'deletePayment',
+                                                                userId: person.userId,
+                                                                month: month.month,
+                                                                paymentId: payment.id,
+                                                                amount: payment.amountRubles,
+                                                                name: person.displayName,
+                                                            })}
+                                                        >
+                                                            Удалить платёж
+                                                        </button>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        ) : null}
+                                        <div className={ui.actions}>
+                                            {month.outstanding > 0 ? (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        className={ui.primary}
+                                                        disabled={busy}
+                                                        onClick={() => void markPaid(person, month)}
+                                                    >
+                                                        Оплачено
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={ui.secondary}
+                                                        disabled={busy}
+                                                        onClick={() => {
+                                                            setPartialAmount('');
+                                                            setDialog({
+                                                                kind: 'partial',
+                                                                userId: person.userId,
+                                                                month: month.month,
+                                                                outstanding: month.outstanding,
+                                                                name: person.displayName,
+                                                            });
+                                                        }}
+                                                    >
+                                                        Частично
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className={ui.secondary}
+                                                        disabled={busy}
+                                                        onClick={() => setDialog({
+                                                            kind: 'waive',
                                                             userId: person.userId,
                                                             month: month.month,
-                                                            outstanding: month.outstanding,
                                                             name: person.displayName,
-                                                        });
-                                                    }}
-                                                >
-                                                    Частично
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className={ui.secondary}
-                                                    disabled={busy}
-                                                    onClick={() => setDialog({
-                                                        kind: 'waive',
-                                                        userId: person.userId,
-                                                        month: month.month,
-                                                        name: person.displayName,
-                                                        title: formatRentMonthTitle(month.month),
-                                                    })}
-                                                >
-                                                    Списать
-                                                </button>
-                                            </div>
-                                        ) : null}
+                                                            title: formatRentMonthTitle(month.month),
+                                                        })}
+                                                    >
+                                                        Списать
+                                                    </button>
+                                                </>
+                                            ) : null}
+                                            <button
+                                                type="button"
+                                                className={ui.danger}
+                                                disabled={busy}
+                                                aria-label={`Удалить ${formatRentMonthTitle(month.month)}, ${person.displayName}`}
+                                                onClick={() => setDialog({
+                                                    kind: 'deleteMonth',
+                                                    userId: person.userId,
+                                                    month: month.month,
+                                                    name: person.displayName,
+                                                    title: formatRentMonthTitle(month.month),
+                                                })}
+                                            >
+                                                Удалить месяц
+                                            </button>
+                                        </div>
                                     </div>
                                 ))}
                             </article>
                         ))}
+
+                        <section className={css.card} aria-label="Очистить журнал">
+                            <h2>Очистить журнал</h2>
+                            <p className={ui.lead}>
+                                Удаляет начисления, платежи, списания и список платящих.
+                                Доля каждого и цель аренды студии остаются.
+                            </p>
+                            <div className={ui.actions}>
+                                <button
+                                    type="button"
+                                    className={ui.danger}
+                                    disabled={busy}
+                                    onClick={() => setDialog({ kind: 'reset' })}
+                                >
+                                    Очистить журнал
+                                </button>
+                            </div>
+                        </section>
                     </>
                 ) : null}
             </div>
@@ -569,14 +807,87 @@ export const AdminRentPage: React.FC = () => {
                 {dialog?.kind === 'remove' ? (
                     <div className={ui.stack}>
                         <p className={ui.lead}>
-                            Новые месяцы не начисляются. Уже открытый месяц остаётся, его можно списать.
+                            Новые месяцы не начисляются.
+                            «Оставить историю» сохраняет уже открытые месяцы.
+                            «Стереть историю» удаляет начисления, платежи и списания, и они сами не возвращаются.
                         </p>
                         <div className={ui.actions}>
                             <button type="button" className={ui.secondary} onClick={() => setDialog(null)}>
                                 Отмена
                             </button>
-                            <button type="button" className={ui.danger} disabled={busy} onClick={() => void submitRemove()}>
-                                Убрать
+                            <button type="button" className={ui.secondary} disabled={busy} onClick={() => void submitRemove(false)}>
+                                Оставить историю
+                            </button>
+                            <button type="button" className={ui.danger} disabled={busy} onClick={() => void submitRemove(true)}>
+                                Стереть историю
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
+            </ModalPopup>
+
+            <ModalPopup
+                isOpen={dialog?.kind === 'deletePayment'}
+                onClose={() => setDialog(null)}
+                title={dialog?.kind === 'deletePayment' ? `Удалить платёж ${formatRubles(dialog.amount)}?` : undefined}
+            >
+                {dialog?.kind === 'deletePayment' ? (
+                    <div className={ui.stack}>
+                        <p className={ui.lead}>
+                            Платёж {dialog.name} будет удалён. Остаток и статус месяца пересчитаются.
+                        </p>
+                        <div className={ui.actions}>
+                            <button type="button" className={ui.secondary} onClick={() => setDialog(null)}>
+                                Отмена
+                            </button>
+                            <button type="button" className={ui.danger} disabled={busy} onClick={() => void submitDeletePayment()}>
+                                Удалить платёж
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
+            </ModalPopup>
+
+            <ModalPopup
+                isOpen={dialog?.kind === 'deleteMonth'}
+                onClose={() => setDialog(null)}
+                title={dialog?.kind === 'deleteMonth' ? `Удалить ${dialog.title}?` : undefined}
+            >
+                {dialog?.kind === 'deleteMonth' ? (
+                    <div className={ui.stack}>
+                        <p className={ui.lead}>
+                            {dialog.title} {dialog.name} исчезнет вместе с платежами и списанием.
+                            Этот месяц сам снова не откроется, даже если человек остаётся в списке.
+                        </p>
+                        <div className={ui.actions}>
+                            <button type="button" className={ui.secondary} onClick={() => setDialog(null)}>
+                                Отмена
+                            </button>
+                            <button type="button" className={ui.danger} disabled={busy} onClick={() => void submitDeleteMonth()}>
+                                Да, удалить
+                            </button>
+                        </div>
+                    </div>
+                ) : null}
+            </ModalPopup>
+
+            <ModalPopup
+                isOpen={dialog?.kind === 'reset'}
+                onClose={() => setDialog(null)}
+                title="Очистить журнал?"
+            >
+                {dialog?.kind === 'reset' ? (
+                    <div className={ui.stack}>
+                        <p className={ui.lead}>
+                            Начисления, платежи, списания и список платящих будут удалены.
+                            Доля каждого и цель аренды студии останутся. Вернуть удалённое нельзя.
+                        </p>
+                        <div className={ui.actions}>
+                            <button type="button" className={ui.secondary} onClick={() => setDialog(null)}>
+                                Отмена
+                            </button>
+                            <button type="button" className={ui.danger} disabled={busy} onClick={() => void submitReset()}>
+                                Да, очистить
                             </button>
                         </div>
                     </div>

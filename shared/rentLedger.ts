@@ -1,8 +1,9 @@
 /**
  * @file Правила общего взноса за аренду студии.
- * Сумма одна на всех выбранных участников и не зависит от часов репетиций.
+ * Доля одна на всех выбранных участников и не зависит от часов репетиций.
+ * Цель аренды студии целиком задаётся отдельно и может с ней не совпадать.
  * Месяц и срок «до 5-го» считаются по календарю Europe/Moscow, как закрытые дни.
- * Прошлый месяц хранит сумму, которая действовала тогда. Более ранние, чем
+ * Прошлый месяц хранит долю и цель, которые действовали тогда. Более ранние, чем
  * декабрь 2026, месяцы сами не создаются.
  */
 import { getMoscowNowParts } from './studioHours';
@@ -19,8 +20,9 @@ export const RENT_MAX_RUBLES = 10_000_000;
 /** Состояние месяца в журнале. */
 export type RentMonthStatus = 'unpaid' | 'partial' | 'paid' | 'waived';
 
-/** Одна принятая сумма. Кто принял, в ответ участнику не входит. */
+/** Одна принятая сумма. Кто принял, в ответ не входит. Id нужен, чтобы её удалить. */
 export interface RentPaymentView {
+    id: string;
     amountRubles: number;
     recordedAt: string;
 }
@@ -64,6 +66,22 @@ export interface RentContributorView {
     months: RentMonthView[];
 }
 
+/**
+ * Итоги одного календарного месяца по всем, кто есть в списке.
+ * Списание остаётся в `billed`, но не в `outstanding`.
+ * Положительный разрыв — до цели не хватает, отрицательный — сумма больше цели.
+ */
+export interface RentCurrentSummary {
+    month: string;
+    billed: number;
+    paid: number;
+    outstanding: number;
+    overdue: number;
+    targetRubles: number | null;
+    billedGap: number | null;
+    paidGap: number | null;
+}
+
 /** Журнал для admin / super_admin. */
 export interface RentAdminResponse {
     currentMonth: string;
@@ -71,6 +89,9 @@ export interface RentAdminResponse {
     ledgerStart: typeof RENT_LEDGER_START_MONTH;
     rate: RentRateView | null;
     rates: RentRateView[];
+    target: RentRateView | null;
+    targets: RentRateView[];
+    summary: RentCurrentSummary;
     contributors: RentContributorView[];
 }
 
@@ -242,6 +263,48 @@ export const assessRentMonth = (input: {
 };
 
 /**
+ * Сводит месяцы участников к итогам одного календарного месяца
+ * и сравнивает их с целью аренды студии, если она задана.
+ * Месяцы другого ключа пропускаются. Списанный месяц входит в начисление
+ * своей `amountDue`, но его остаток уже ноль.
+ * @param month Ключ YYYY-MM
+ * @param months Месяцы журнала, можно сразу всех участников
+ * @param targetRubles Цель на этот месяц или null, если её ещё не задавали
+ * @returns Итоги. Разрыв null, пока нет цели
+ */
+export const summarizeRentMonth = (
+    month: string,
+    months: readonly Pick<RentMonthView, 'month' | 'amountDue' | 'paid' | 'outstanding' | 'overdue'>[],
+    targetRubles: number | null,
+): RentCurrentSummary => {
+    let billed = 0;
+    let paid = 0;
+    let outstanding = 0;
+    let overdue = 0;
+    for (const entry of months) {
+        if (entry.month !== month) {
+            continue;
+        }
+        billed += entry.amountDue;
+        paid += entry.paid;
+        outstanding += entry.outstanding;
+        if (entry.overdue) {
+            overdue += entry.outstanding;
+        }
+    }
+    return {
+        month,
+        billed,
+        paid,
+        outstanding,
+        overdue,
+        targetRubles,
+        billedGap: targetRubles == null ? null : targetRubles - billed,
+        paidGap: targetRubles == null ? null : targetRubles - paid,
+    };
+};
+
+/**
  * Короткая русская подпись статуса для админки и личного экрана.
  * @param status Состояние месяца
  * @param overdue Остаток уже после 5-го
@@ -323,6 +386,35 @@ export const formatRubles = (amount: number): string => {
     const digits = String(Math.abs(Math.trunc(amount)));
     const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
     return `${negative ? '−' : ''}${grouped} ₽`;
+};
+
+/**
+ * Насколько начисления или принятые деньги отстают от цели студии.
+ * @param kind Что сравниваем с целью
+ * @param gap Положительное — не хватает, отрицательное — больше цели, ноль — совпало, null — цели нет
+ * @returns Фраза для админки или пустая строка, если цели нет
+ */
+export const formatRentTargetGap = (
+    kind: 'billed' | 'paid',
+    gap: number | null,
+): string => {
+    if (gap == null) {
+        return '';
+    }
+    if (gap === 0) {
+        return kind === 'billed'
+            ? 'Начисления совпадают с целью'
+            : 'Принятое совпадает с целью';
+    }
+    const amount = formatRubles(Math.abs(gap));
+    if (gap > 0) {
+        return kind === 'billed'
+            ? `Начислено меньше цели на ${amount}`
+            : `Принято меньше цели на ${amount}`;
+    }
+    return kind === 'billed'
+        ? `Начислено больше цели на ${amount}`
+        : `Принято больше цели на ${amount}`;
 };
 
 /**

@@ -48,7 +48,7 @@ const ownLedger: RentMeResponse = {
             overdue: false,
             dueOn: '2026-12-05',
             waived: false,
-            payments: [{ amountRubles: 10000, recordedAt: '2026-12-03T09:00:00.000Z' }],
+            payments: [{ id: 'd'.repeat(24), amountRubles: 10000, recordedAt: '2026-12-03T09:00:00.000Z' }],
         },
     ],
 };
@@ -75,6 +75,9 @@ describe('RentPage', () => {
         expect(screen.getByText('История')).toBeInTheDocument();
         expect(screen.getByText('Оплачено')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Оплачено' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: /Удалить/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Очистить журнал' })).not.toBeInTheDocument();
+        expect(screen.queryByText(/цель/i)).not.toBeInTheDocument();
         expect(screen.queryByText('Борис')).not.toBeInTheDocument();
         expect(screen.queryByText(/чуж/i)).not.toBeInTheDocument();
     });

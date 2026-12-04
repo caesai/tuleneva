@@ -9,10 +9,14 @@ import { AdminRentPage } from '@/pages/AdminRentPage/AdminRentPage.tsx';
 import { APIGetUsers } from '@/api/user.api.ts';
 import {
     APIAddRentContributor,
+    APIDeleteRentMonth,
+    APIDeleteRentPayment,
     APIGetRentAdmin,
     APIRecordRentPayment,
     APIRemoveRentContributor,
+    APIResetRentLedger,
     APISetRentRate,
+    APISetRentTarget,
     APIWaiveRentMonth,
 } from '@/api/rent.api.ts';
 import type { RentAdminResponse } from '../../../shared/rentLedger.ts';
@@ -24,15 +28,20 @@ vi.mock('@/api/user.api.ts', () => ({
 vi.mock('@/api/rent.api.ts', () => ({
     APIGetRentAdmin: vi.fn(),
     APISetRentRate: vi.fn(),
+    APISetRentTarget: vi.fn(),
     APIAddRentContributor: vi.fn(),
     APIRemoveRentContributor: vi.fn(),
     APIRecordRentPayment: vi.fn(),
+    APIDeleteRentPayment: vi.fn(),
+    APIDeleteRentMonth: vi.fn(),
+    APIResetRentLedger: vi.fn(),
     APIWaiveRentMonth: vi.fn(),
     readRentError: vi.fn(async () => 'ошибка'),
 }));
 
 const annaId = 'a'.repeat(24);
 const borisId = 'b'.repeat(24);
+const paymentId = 'd'.repeat(24);
 
 const ledger: RentAdminResponse = {
     currentMonth: '2026-12',
@@ -40,6 +49,18 @@ const ledger: RentAdminResponse = {
     ledgerStart: '2026-12',
     rate: { amountRubles: 10000, effectiveMonth: '2026-12' },
     rates: [{ amountRubles: 10000, effectiveMonth: '2026-12' }],
+    target: { amountRubles: 50000, effectiveMonth: '2026-12' },
+    targets: [{ amountRubles: 50000, effectiveMonth: '2026-12' }],
+    summary: {
+        month: '2026-12',
+        billed: 20000,
+        paid: 4000,
+        outstanding: 16000,
+        overdue: 6000,
+        targetRubles: 50000,
+        billedGap: 30000,
+        paidGap: 46000,
+    },
     contributors: [
         {
             userId: annaId,
@@ -76,7 +97,7 @@ const ledger: RentAdminResponse = {
                 overdue: true,
                 dueOn: '2026-12-05',
                 waived: false,
-                payments: [{ amountRubles: 4000, recordedAt: '2026-12-06T09:00:00.000Z' }],
+                payments: [{ id: paymentId, amountRubles: 4000, recordedAt: '2026-12-06T09:00:00.000Z' }],
             }],
         },
     ],
@@ -102,6 +123,10 @@ describe('AdminRentPage', () => {
             updatedCharges: 0,
             keptCharges: 0,
         }));
+        vi.mocked(APISetRentTarget).mockResolvedValue(ok(ledger));
+        vi.mocked(APIDeleteRentPayment).mockResolvedValue(ok(ledger));
+        vi.mocked(APIDeleteRentMonth).mockResolvedValue(ok(ledger));
+        vi.mocked(APIResetRentLedger).mockResolvedValue(ok(ledger));
         vi.mocked(APIAddRentContributor).mockReset();
         vi.mocked(APIRemoveRentContributor).mockReset();
     });
@@ -118,7 +143,14 @@ describe('AdminRentPage', () => {
         const boris = screen.getByRole('article', { name: 'Борис' });
         expect(within(anna).getByText('К оплате')).toBeInTheDocument();
         expect(within(boris).getByText('Частично, просрочено')).toBeInTheDocument();
-        expect(screen.getByText(/Сейчас 10 000 ₽ в месяц/)).toBeInTheDocument();
+        expect(screen.getByText(/Сейчас 10 000 ₽ с человека/)).toBeInTheDocument();
+        const totals = screen.getByRole('region', { name: 'Итоги месяца' });
+        expect(within(totals).getByText('Начислено 20 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Принято 4 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Осталось 16 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Из них просрочено 6 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Начислено меньше цели на 30 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Принято меньше цели на 46 000 ₽')).toBeInTheDocument();
 
         await user.click(within(anna).getByRole('button', { name: 'Оплачено' }));
         await waitFor(() => {
@@ -136,6 +168,58 @@ describe('AdminRentPage', () => {
         await user.click(screen.getByRole('button', { name: 'Списать месяц' }));
         await waitFor(() => {
             expect(APIWaiveRentMonth).toHaveBeenCalledWith(borisId, '2026-12');
+        });
+    });
+
+    it('задаёт цель, удаляет платёж и месяц, убирает человека и очищает журнал', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        const target = await screen.findByRole('region', { name: 'Аренда студии целиком' });
+        await user.click(within(target).getByRole('radio', { name: 'С этого месяца' }));
+        await user.type(within(target).getByLabelText('Цель аренды студии, рубли'), '48000');
+        await user.click(within(target).getByRole('button', { name: 'Сохранить цель' }));
+        await waitFor(() => {
+            expect(APISetRentTarget).toHaveBeenCalledWith({
+                amountRubles: 48000,
+                effectiveMonth: '2026-12',
+            });
+        });
+
+        const boris = screen.getByRole('article', { name: 'Борис' });
+        await user.click(within(boris).getByRole('button', { name: 'Удалить платёж 4 000 ₽' }));
+        await user.click(screen.getByRole('button', { name: 'Удалить платёж' }));
+        await waitFor(() => {
+            expect(APIDeleteRentPayment).toHaveBeenCalledWith(borisId, '2026-12', paymentId);
+        });
+
+        const anna = screen.getByRole('article', { name: 'Анна' });
+        await user.click(within(anna).getByRole('button', { name: 'Удалить декабрь 2026, Анна' }));
+        await user.click(screen.getByRole('button', { name: 'Да, удалить' }));
+        await waitFor(() => {
+            expect(APIDeleteRentMonth).toHaveBeenCalledWith(annaId, '2026-12');
+        });
+
+        await user.click(within(anna).getByRole('button', { name: 'Убрать из списка' }));
+        await user.click(screen.getByRole('button', { name: 'Оставить историю' }));
+        await waitFor(() => {
+            expect(APIRemoveRentContributor).toHaveBeenCalledWith(annaId, { eraseHistory: false });
+        });
+
+        await user.click(within(boris).getByRole('button', { name: 'Убрать из списка' }));
+        await user.click(screen.getByRole('button', { name: 'Стереть историю' }));
+        await waitFor(() => {
+            expect(APIRemoveRentContributor).toHaveBeenCalledWith(borisId, { eraseHistory: true });
+        });
+
+        await user.click(screen.getByRole('button', { name: 'Очистить журнал' }));
+        await user.click(screen.getByRole('button', { name: 'Да, очистить' }));
+        await waitFor(() => {
+            expect(APIResetRentLedger).toHaveBeenCalled();
         });
     });
 });
