@@ -179,7 +179,16 @@ Node 20 (см. `.node-version`). Integration-тесты используют in-
 | DELETE | `/api/cancel` | Отмена. Последняя бронь не снимает закрытие дня |
 | POST | `/api/closed-days` | Админ: закрыть день `{ date, note?, notify? }`. Telegram только при `notify: true` |
 | DELETE | `/api/closed-days` | Админ: открыть день `{ date }`. Без Telegram |
+| GET | `/api/rent/me` | Свой журнал аренды. Чужих имён и сумм нет. Не участник: `{ contributor: false }` |
+| GET | `/api/rent/admin` | Журнал аренды: ставка, кто платит, остатки. admin / super_admin |
+| PUT | `/api/rent/admin/rate` | Общая сумма `{ amountRubles, effectiveMonth }`. Прошлый месяц не меняется |
+| POST | `/api/rent/admin/contributors` | Добавить человека. Текущий месяц можно списать: `{ userId, waiveCurrentMonth? }` |
+| DELETE | `/api/rent/admin/contributors/:userId` | Убрать из будущих месяцев. Уже открытый месяц остаётся |
+| POST | `/api/rent/admin/charges/:userId/:month/payments` | Отметить оплату `{ amountRubles }` не больше остатка |
+| POST | `/api/rent/admin/charges/:userId/:month/waive` | Списать остаток месяца |
 | POST | `/api/telegram/webhook` | Обновления бота (если задан `TELEGRAM_WEBHOOK_SECRET`) |
+
+Аренда — общий месячный взнос выбранных людей, не роль и не часы репетиций. Сумму задаёт админ, в целых рублях, без значения по умолчанию. Месяц и срок до 5-го считаются по Москве. Начисления с декабря 2026; более ранние месяцы сами не создаются. Коллекции `RentContributor`, `RentRate`, `RentCharge` появляются при первом обращении, отдельная миграция и новые переменные окружения не нужны. Оплаты онлайн и напоминаний в Telegram нет. Участник открывает свой журнал с расписания (`/app/rent`), админ — из списка пользователей (`/admin/rent`).
 
 ### Музыка
 

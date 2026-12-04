@@ -1,0 +1,200 @@
+/**
+ * @file Аренда в браузере: админ видит обоих, участник только себя,
+ * колонка расписания и замок дня остаются на месте.
+ */
+import { devices, expect, test, type Page } from '@playwright/test';
+
+const iphone = devices['iPhone 13'];
+
+test.use({
+    viewport: { width: iphone.viewport.width, height: 844 },
+    userAgent: iphone.userAgent,
+    isMobile: iphone.isMobile,
+    hasTouch: iphone.hasTouch,
+    deviceScaleFactor: iphone.deviceScaleFactor,
+});
+
+const TOKEN = 'e30.e30.sig';
+const annaId = 'a'.repeat(24);
+const borisId = 'b'.repeat(24);
+
+const annaMonth = {
+    month: '2026-12',
+    amountDue: 10000,
+    paid: 0,
+    outstanding: 10000,
+    status: 'unpaid',
+    overdue: false,
+    dueOn: '2026-12-05',
+    waived: false,
+    payments: [],
+};
+
+const adminLedger = {
+    currentMonth: '2026-12',
+    nextMonth: '2027-01',
+    ledgerStart: '2026-12',
+    rate: { amountRubles: 10000, effectiveMonth: '2026-12' },
+    rates: [{ amountRubles: 10000, effectiveMonth: '2026-12' }],
+    contributors: [
+        {
+            userId: annaId,
+            displayName: 'Анна',
+            username: 'anna',
+            active: true,
+            deleted: false,
+            outstanding: 10000,
+            months: [annaMonth],
+        },
+        {
+            userId: borisId,
+            displayName: 'Борис',
+            username: 'boris',
+            active: true,
+            deleted: false,
+            outstanding: 6000,
+            months: [{
+                ...annaMonth,
+                paid: 4000,
+                outstanding: 6000,
+                status: 'partial',
+                overdue: true,
+            }],
+        },
+    ],
+};
+
+/**
+ * Сессия и ответы аренды без боевого API.
+ * @param page Страница
+ * @param role Кто вошёл
+ * @param contributor Виден ли вход в свою аренду
+ */
+const openApp = async (
+    page: Page,
+    role: 'admin' | 'user',
+    contributor: boolean,
+) => {
+    await page.addInitScript((token) => {
+        localStorage.setItem('authToken', token);
+    }, TOKEN);
+    await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const json = (body: unknown, status = 200) => route.fulfill({
+            status,
+            contentType: 'application/json',
+            body: JSON.stringify(body),
+        });
+        if (path === '/api/auth/session') {
+            await json({
+                valid: true,
+                token: TOKEN,
+                authProvider: 'web',
+                user: {
+                    _id: role === 'admin' ? 'admin1' : annaId,
+                    first_name: role === 'admin' ? 'Василий' : 'Анна',
+                    role: role === 'admin' ? 'admin' : 'user',
+                },
+            });
+            return;
+        }
+        if (path === '/api/config') {
+            await json({ stealthMode: false });
+            return;
+        }
+        if (path === '/api/rent/me') {
+            await json(contributor
+                ? {
+                    contributor: true,
+                    currentMonth: '2026-12',
+                    active: true,
+                    rate: { amountRubles: 10000, effectiveMonth: '2026-12' },
+                    months: [annaMonth],
+                }
+                : {
+                    contributor: false,
+                    currentMonth: '2026-12',
+                    active: false,
+                    rate: null,
+                    months: [],
+                });
+            return;
+        }
+        if (path === '/api/rent/admin') {
+            await json(adminLedger);
+            return;
+        }
+        if (path === '/api/users') {
+            await json([
+                { _id: annaId, first_name: 'Анна', role: 'user' },
+                { _id: borisId, first_name: 'Борис', role: 'user' },
+            ]);
+            return;
+        }
+        if (path.startsWith('/api/timetable')) {
+            await json({ result: [], closed: [] });
+            return;
+        }
+        if (path.startsWith('/api/hours')) {
+            await json({ hours: [], closed: false, note: '' });
+            return;
+        }
+        if (path.includes('/payments')) {
+            await json(adminLedger);
+            return;
+        }
+        await json({});
+    });
+};
+
+test('админ отмечает аренду, участник видит только себя', async ({ page }) => {
+    await openApp(page, 'admin', false);
+    await page.goto('/admin/rent');
+    await expect(page.getByRole('article', { name: 'Анна' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('article', { name: 'Борис' })).toBeVisible();
+    await expect(page.getByText('Частично, просрочено')).toBeVisible();
+    await page.getByRole('article', { name: 'Анна' }).getByRole('button', { name: 'Оплачено' }).click();
+    await page.getByRole('article', { name: 'Борис' }).getByRole('button', { name: 'Частично' }).click();
+    await page.getByLabel('Сколько приняли, ₽').fill('1000');
+    await page.getByRole('button', { name: 'Записать' }).click();
+    await page.getByRole('article', { name: 'Борис' }).getByRole('button', { name: 'Списать' }).click();
+    await expect(page.getByRole('dialog', { name: /Списать/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Списать месяц' }).click();
+
+    await openApp(page, 'user', true);
+    await page.goto('/app/rent');
+    await expect(page.getByText('10 000 ₽', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('К оплате')).toBeVisible();
+    await expect(page.getByText(/до 5 декабря 2026/)).toBeVisible();
+    await expect(page.getByText('Борис')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Оплачено' })).toHaveCount(0);
+
+    await page.goto('/app');
+    await expect(page.getByRole('button', { name: 'Аренда' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Закрыть день' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Админ-панель' })).toHaveCount(0);
+    const book = page.getByRole('button', { name: /свободен$/ }).first();
+    await expect(book).toBeVisible();
+});
+
+test('у человека вне списка нет входа в аренду, замок админа на месте', async ({ page }) => {
+    await openApp(page, 'user', false);
+    await page.goto('/app');
+    await expect(page.getByRole('button', { name: /свободен$/ }).first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('button', { name: 'Аренда' })).toHaveCount(0);
+
+    await openApp(page, 'admin', false);
+    await page.goto('/app');
+    const lock = page.getByRole('button', { name: 'Закрыть день' });
+    const admin = page.getByRole('button', { name: 'Админ-панель' });
+    await expect(lock).toBeVisible({ timeout: 20_000 });
+    await expect(admin).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Аренда' })).toHaveCount(0);
+    const lockBox = await lock.boundingBox();
+    const adminBox = await admin.boundingBox();
+    expect(lockBox).not.toBeNull();
+    expect(adminBox).not.toBeNull();
+    if (lockBox && adminBox) {
+        expect(lockBox.x + lockBox.width).toBeLessThanOrEqual(adminBox.x + 1);
+    }
+});

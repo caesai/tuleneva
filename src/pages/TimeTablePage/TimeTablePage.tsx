@@ -1,7 +1,7 @@
 // src/pages/TimeTablePage/TimeTablePage.tsx
 import React, { useState, useEffect, useRef, Suspense, type JSX } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
-import { MailIcon, ShieldIcon } from '@/components/Icons/Icons.tsx';
+import { MailIcon, RentIcon, ShieldIcon } from '@/components/Icons/Icons.tsx';
 import { useNavigate } from 'react-router-dom';
 import { CalendarSkeleton, RouteSkeleton, SlotsSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
@@ -27,6 +27,7 @@ import { studioTodayMoment } from '@/lib/studioToday.ts';
 import type { TRehearsalType } from '@/types/timetable.types';
 import { formatDdMmYyyyMoscow, isStudioDayBeforeToday } from '../../../shared/studioHours.ts';
 import { APICloseStudioDay, APIReopenStudioDay } from '@/api/timetable.api.ts';
+import { APIGetMyRent } from '@/api/rent.api.ts';
 import { BookingActionBar } from '@/components/BookingActionBar/BookingActionBar.tsx';
 import { ClosedDayDialog } from '@/components/ClosedDayDialog/ClosedDayDialog.tsx';
 import { ClosedDayNotice } from '@/components/ClosedDayNotice/ClosedDayNotice.tsx';
@@ -66,6 +67,7 @@ const CLOSED_PAGE_META: IPageMeta = {
  * - Обрабатывает взаимодействие с API для бронирования и отмены.
  * - Управляет состоянием выбранной даты, часов для бронирования и часов для отмены.
  * - Почта, замок дня и вход в админку — в шапке. Кнопка брони закреплена у нижнего края экрана.
+ * - Участник аренды получает в шапке вход в свой журнал. Колонка расписания от этого не меняется.
  * - В стелс-режиме человек без записи в users видит только «Запись по приглашению».
  *
  * @returns {JSX.Element} Отрисованный компонент TimeTablePage.
@@ -187,6 +189,33 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
 
     const { isAdmin, isGuest, canManageBookings, canViewUserDetails } = capabilities;
     const currentUserId = user?._id ? String(user._id) : '';
+    const [showRentLink, setShowRentLink] = useState(false);
+
+    useEffect(() => {
+        if (!isAuthenticated || !currentUserId) {
+            setShowRentLink(false);
+            return;
+        }
+        let cancelled = false;
+        APIGetMyRent()
+            .then(async (response) => {
+                if (!response.ok) {
+                    return;
+                }
+                const data = await response.json() as { contributor?: boolean };
+                if (!cancelled) {
+                    setShowRentLink(data.contributor === true);
+                }
+            })
+            .catch(() => {
+                if (!cancelled) {
+                    setShowRentLink(false);
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isAuthenticated, currentUserId]);
     const emailAuth = useTimeTableEmailAuth({
         user,
         isAuthenticated,
@@ -427,6 +456,17 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         <div className={css.timetable} data-schedule-screen="">
             <div className={css.headerSlot}>
                 <AppHeader title="Расписание">
+                    {showRentLink && (
+                        <button
+                            type="button"
+                            className={css.headerButton}
+                            onClick={() => navigate('/app/rent')}
+                            aria-label="Аренда"
+                            title="Аренда"
+                        >
+                            <RentIcon className={css.headerIcon} />
+                        </button>
+                    )}
                     {emailAuth.showEmailLinkForm && (
                         <button
                             type="button"
