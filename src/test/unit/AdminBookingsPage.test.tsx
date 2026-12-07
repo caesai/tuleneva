@@ -96,6 +96,9 @@ describe('AdminBookingsPage', () => {
         expect(within(totals).getByText('Репетиция: 2 часа · 1 сессия').className).toContain('chipRehearsal');
         expect(within(totals).getByText('Запись: 1 час · 1 сессия').className).toContain('chipRecording');
         expect(within(totals).getByText('Съемка: 1 час · 1 сессия').className).toContain('chipShooting');
+        expect(within(totals).getByRole('img', { name: /Часы по типам: Репетиция 2 часа/ })).toBeInTheDocument();
+        expect(within(totals).getByText('Часы').parentElement?.querySelector('svg')).not.toBeNull();
+        expect(within(totals).getByText('Сессии').parentElement?.querySelector('svg')).not.toBeNull();
         expect(screen.queryByText(/Репетиция: 2 часа · 1 сессия, Запись/)).not.toBeInTheDocument();
 
         const anna = screen.getByRole('listitem', { name: 'Анна Смирнова' });

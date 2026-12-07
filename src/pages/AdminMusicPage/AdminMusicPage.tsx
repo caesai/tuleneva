@@ -1,6 +1,7 @@
 /**
  * @file Библиотека музыки супер-админа: треки, альбомы и плейлисты отдельными списками.
- * Сверху сводка прослушиваний за 7 дней, в строках — счётчики. Сервер пускает только super_admin.
+ * Сверху сводка прослушиваний за 7 дней со значком ноты, в строках — счётчики.
+ * Сервер пускает только super_admin.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -25,6 +26,7 @@ import { CollectionSheet } from '@/pages/AdminMusicPage/CollectionSheet.tsx';
 import { CollectionTracksSheet } from '@/pages/AdminMusicPage/CollectionTracksSheet.tsx';
 import { TrackSheet } from '@/pages/AdminMusicPage/TrackSheet.tsx';
 import {
+    AlbumIcon,
     ListIcon,
     MusicNoteIcon,
     PencilIcon,
@@ -84,6 +86,13 @@ const ADD_LABEL: Record<LibraryTab, string> = {
     tracks: 'Новая запись',
     albums: 'Новый альбом',
     playlists: 'Новый плейлист',
+};
+
+/** Подпись и значок вкладки. Те же разделы, что были текстом. */
+const TAB_META: Record<LibraryTab, { label: string; Icon: React.FC<{ className?: string }> }> = {
+    tracks: { label: 'Треки', Icon: MusicNoteIcon },
+    albums: { label: 'Альбомы', Icon: AlbumIcon },
+    playlists: { label: 'Плейлисты', Icon: ListIcon },
 };
 
 const EMPTY_COPY: Record<LibraryTab, string> = {
@@ -455,7 +464,10 @@ export const AdminMusicPage: React.FC = () => {
                 <>
                 {stats ? (
                     <section className={css.summary} aria-label="Сводка за 7 дней">
-                        <h2 className={css.summaryTitle}>За 7 дней</h2>
+                        <h2 className={css.summaryTitle}>
+                            <MusicNoteIcon className={css.summaryIcon} />
+                            За 7 дней
+                        </h2>
                         <p className={css.summaryMetrics}>
                             <span>{playsLabel(stats.summary.plays)}</span>
                             <span>{`до конца ${stats.summary.completes}`}</span>
@@ -476,18 +488,22 @@ export const AdminMusicPage: React.FC = () => {
                     <p className={css.summaryLine} role="status">{statsError}</p>
                 ) : null}
                 <div className={css.tabs} role="tablist" aria-label="Разделы библиотеки">
-                    {(['tracks', 'albums', 'playlists'] as const).map((item) => (
-                        <button
-                            key={item}
-                            type="button"
-                            role="tab"
-                            className={css.tab}
-                            aria-selected={tab === item}
-                            onClick={() => selectTab(item)}
-                        >
-                            {item === 'tracks' ? 'Треки' : item === 'albums' ? 'Альбомы' : 'Плейлисты'}
-                        </button>
-                    ))}
+                    {(['tracks', 'albums', 'playlists'] as const).map((item) => {
+                        const meta = TAB_META[item];
+                        return (
+                            <button
+                                key={item}
+                                type="button"
+                                role="tab"
+                                className={css.tab}
+                                aria-selected={tab === item}
+                                onClick={() => selectTab(item)}
+                            >
+                                <meta.Icon className={css.tabIcon} />
+                                {meta.label}
+                            </button>
+                        );
+                    })}
                 </div>
 
                 {error && sheet === null ? <p ref={errorRef} className={css.error} role="alert">{error}</p> : null}

@@ -391,3 +391,92 @@ export const CalendarIcon: React.FC<IconProps> = ({ className }) => (
         <path d="M16 3.25v3.5" />
     </LineIcon>
 );
+
+/**
+ * Цель месяца: два кольца.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const TargetIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <circle cx="12" cy="12" r="8.25" />
+        <circle cx="12" cy="12" r="3.75" />
+        <path d="M12 2.4v2.1" />
+        <path d="M12 19.5v2.1" />
+        <path d="M2.4 12h2.1" />
+        <path d="M19.5 12h2.1" />
+    </LineIcon>
+);
+
+/**
+ * Доли: круг, разделённый на части.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const SplitIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <circle cx="12" cy="12" r="8.25" />
+        <path d="M12 3.75V12l6.4 3.7" />
+    </LineIcon>
+);
+
+/**
+ * Часы в сводке броней.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const ClockIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <circle cx="12" cy="12" r="8.25" />
+        <path d="M12 7.5V12l3 2" />
+    </LineIcon>
+);
+
+/**
+ * Сессии: три блока времени подряд.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const SessionsIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <rect x="3.25" y="6.5" width="17.5" height="11" rx="2" />
+        <path d="M9 6.5v11" />
+        <path d="M15 6.5v11" />
+    </LineIcon>
+);
+
+/**
+ * Строка открывает подробности.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const ChevronRightIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <path d="m9 6 6 6-6 6" />
+    </LineIcon>
+);
+
+/**
+ * Один человек. Роль в списке участников.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const UserIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <circle cx="12" cy="8" r="3" />
+        <path d="M5.6 19.2v-.5a4.1 4.1 0 0 1 4.1-4.1h4.6a4.1 4.1 0 0 1 4.1 4.1v.5" />
+    </LineIcon>
+);
+
+/**
+ * Альбом: конверт и отверстие.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const AlbumIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <rect x="4" y="4" width="16" height="16" rx="2" />
+        <circle cx="12" cy="12" r="3.25" />
+        <circle cx="12" cy="12" r="0.9" />
+    </LineIcon>
+);
