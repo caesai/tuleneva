@@ -176,9 +176,10 @@ test('админ отмечает аренду, участник видит то
     await page.goto('/admin/rent');
     await expect(page.getByRole('article', { name: 'Анна' })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole('article', { name: 'Борис' })).toBeVisible();
-    await expect(page.getByText('Частично, просрочено')).toBeVisible();
-    await expect(page.getByText('Аренда студии целиком ещё не задана')).toBeVisible();
-    await expect(page.getByText('Пришло 4 000 ₽')).toBeVisible();
+    await expect(page.getByRole('article', { name: 'Борис' }).getByText('Частично, просрочено')).toBeVisible();
+    const totals = page.getByRole('region', { name: 'Итоги месяца' });
+    await expect(totals.getByText('цель ещё не задана')).toBeVisible();
+    await expect(totals.getByText('Пришло 4 000 ₽')).toBeVisible();
     const log = page.getByRole('region', { name: 'Платежи' });
     await expect(log.getByText(/Борис ·/)).toBeVisible();
     await page.getByLabel('Кто заплатил').selectOption('other');

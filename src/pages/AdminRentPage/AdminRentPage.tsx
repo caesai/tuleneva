@@ -1,8 +1,7 @@
 /**
  * @file Движение денег за аренду студии.
- * Сверху — три плитки месяца: цель, что пришло и сколько ещё нужно.
- * Начислено, принято и остаток тише плиток. Журнал платежей плотнее.
- * Список долей ещё тише. Онлайн-оплаты нет.
+ * Сверху одна карточка цели и тихий ряд «По долям», не три равные плитки.
+ * Журнал платежей и форма «Отметить платёж» разделены. Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -34,6 +33,7 @@ import {
     formatRentMonthFrom,
     formatRentMonthTitle,
     formatRentStillNeeded,
+    formatRentTargetGap,
     formatRubles,
     rentDisplayName,
     rentStatusText,
@@ -41,6 +41,7 @@ import {
     summarizeRentMonth,
     type RentAdminResponse,
     type RentContributorView,
+    type RentCurrentSummary,
     type RentMonthView,
     type RentPaymentLogEntry,
     type SetRentRateResult,
@@ -109,35 +110,180 @@ const statusChipClass = (month: RentMonthView): string => {
 };
 
 /**
- * Плитка «сколько ещё нужно до цели».
- * Слова те же, что у formatRentStillNeeded: сумма крупнее подписи.
- * Ноль показывает «Цель закрыта» без отдельной цифры.
- * @param stillNeeded Положительное — не хватает, отрицательное — пришло больше, ноль — цель закрыта
- * @returns Плитка итога
+ * Насколько полоска цели заполнена. Выше цели она остаётся полной.
+ * @param income Все деньги месяца
+ * @param target Цель или null, если её ещё нет
+ * @returns Проценты от 0 до 100 либо null, если цель не задана
  */
-const StillNeededTile: React.FC<{ stillNeeded: number }> = ({ stillNeeded }) => {
-    const phrase = formatRentStillNeeded(stillNeeded);
-    if (stillNeeded === 0) {
-        return (
-            <p className={css.stat}>
-                <span className={`${css.statValue} ${css.statValuePhrase}`}>{phrase}</span>
-            </p>
-        );
+const rentGoalPercent = (income: number, target: number | null): number | null => {
+    if (target == null || target <= 0) {
+        return null;
     }
-    const amount = formatRubles(Math.abs(stillNeeded));
-    const label = phrase.endsWith(amount) ? phrase.slice(0, -amount.length).trim() : '';
-    if (!label) {
-        return (
-            <p className={css.stat}>
-                <span className={css.statValue}>{phrase}</span>
-            </p>
-        );
+    return Math.max(0, Math.min(100, (income / target) * 100));
+};
+
+/**
+ * Просматриваемый месяц первым. Остальные — от новых к старым, как история.
+ * @param months Месяцы человека
+ * @param viewedMonth Ключ на экране
+ * @returns Порядок для карточки
+ */
+const orderPersonMonths = (months: readonly RentMonthView[], viewedMonth: string): RentMonthView[] => (
+    [...months].sort((left, right) => {
+        if (left.month === viewedMonth) {
+            return -1;
+        }
+        if (right.month === viewedMonth) {
+            return 1;
+        }
+        return right.month.localeCompare(left.month);
+    })
+);
+
+/**
+ * Кто делит долю в просматриваемом месяце.
+ * Сначала просрочка, затем прочий остаток, затем закрытые месяцы.
+ * @param contributors Участники журнала
+ * @param viewedMonth Ключ на экране
+ * @returns Строки списка без кнопок действий
+ */
+const shareRowsForMonth = (
+    contributors: readonly RentContributorView[],
+    viewedMonth: string,
+): { userId: string; name: string; month: RentMonthView }[] => {
+    const rows: { userId: string; name: string; month: RentMonthView }[] = [];
+    for (const person of contributors) {
+        const month = person.months.find((entry) => entry.month === viewedMonth);
+        if (!month) {
+            continue;
+        }
+        rows.push({ userId: person.userId, name: person.displayName, month });
     }
+    const rank = (month: RentMonthView): number => {
+        if (month.overdue && month.outstanding > 0) {
+            return 0;
+        }
+        if (month.outstanding > 0) {
+            return 1;
+        }
+        return 2;
+    };
+    rows.sort((left, right) => {
+        const byRank = rank(left.month) - rank(right.month);
+        if (byRank !== 0) {
+            return byRank;
+        }
+        if (left.month.outstanding !== right.month.outstanding) {
+            return right.month.outstanding - left.month.outstanding;
+        }
+        return left.name.localeCompare(right.name, 'ru');
+    });
+    return rows;
+};
+
+/**
+ * Одна карточка цели месяца: что пришло, полоска и сколько ещё нужно.
+ * Фразы «Цель закрыта» и «Больше цели на …» берутся из formatRentStillNeeded.
+ * @param props.summary Итоги выбранного месяца
+ * @returns Карточка
+ */
+const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
+    const target = summary.targetRubles;
+    const percent = rentGoalPercent(summary.income, target);
+    const arrived = target == null
+        ? `Пришло ${formatRubles(summary.income)}`
+        : `Пришло ${formatRubles(summary.income)} из ${formatRubles(target)}`;
     return (
-        <p className={css.stat}>
-            <span className={css.statLabel}>{`${label} `}</span>
-            <span className={css.statValue}>{amount}</span>
-        </p>
+        <div className={css.goal}>
+            <p className={css.goalCaption}>
+                {target == null ? 'цель ещё не задана' : `цель ${formatRubles(target)}`}
+            </p>
+            <p className={css.goalMain}>{arrived}</p>
+            {percent != null && target != null ? (
+                <div
+                    className={css.track}
+                    role="progressbar"
+                    aria-label="Пришло к цели"
+                    aria-valuemin={0}
+                    aria-valuemax={target}
+                    aria-valuenow={Math.min(target, Math.max(0, summary.income))}
+                    aria-valuetext={summary.stillNeeded == null ? undefined : formatRentStillNeeded(summary.stillNeeded)}
+                >
+                    <div className={css.fill} style={{ width: `${percent}%` }} />
+                </div>
+            ) : null}
+            {summary.stillNeeded != null ? (
+                <p className={css.goalRemain}>{formatRentStillNeeded(summary.stillNeeded)}</p>
+            ) : null}
+        </div>
+    );
+};
+
+/**
+ * Тихие итоги долей. Это не вторая «сколько ещё до цели».
+ * Строка разрыва есть, только когда начисления не совпали с целью.
+ * «Не из списка» — только когда приход и принятое различаются.
+ * @param props.summary Итоги выбранного месяца
+ * @returns Блок «По долям»
+ */
+const ShareFigures: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
+    const gap = summary.billedGap == null || summary.billedGap === 0
+        ? ''
+        : formatRentTargetGap('billed', summary.billedGap);
+    const outside = summary.income - summary.paid;
+    return (
+        <div className={css.shares}>
+            <p className={css.sharesLabel}>По долям</p>
+            <div className={css.quiet}>
+                <p className={css.figures}>Начислено {formatRubles(summary.billed)}</p>
+                <p className={css.figures}>Принято {formatRubles(summary.paid)}</p>
+                <p className={css.figures}>Осталось по долям {formatRubles(summary.outstanding)}</p>
+            </div>
+            {gap ? <p className={css.figures}>{gap}</p> : null}
+            {summary.overdue > 0 ? (
+                <p className={css.overdueLine}>Просрочено {formatRubles(summary.overdue)}</p>
+            ) : null}
+            {outside > 0 ? (
+                <p className={css.figures}>ещё {formatRubles(outside)} пришли не из списка</p>
+            ) : null}
+        </div>
+    );
+};
+
+/**
+ * Короткий список людей за просматриваемый месяц: имя, статус, остаток.
+ * Кнопки оплаты остаются на карточках ниже.
+ * @param props.contributors Участники журнала
+ * @param props.viewedMonth Ключ на экране
+ * @returns Список или null, если делить долю некому
+ */
+const ShareList: React.FC<{
+    contributors: readonly RentContributorView[];
+    viewedMonth: string;
+}> = ({ contributors, viewedMonth }) => {
+    if (contributors.length === 0) {
+        return null;
+    }
+    const rows = shareRowsForMonth(contributors, viewedMonth);
+    return (
+        <div className={css.shareList}>
+            <p className={css.sharesLabel} id="rent-share-people">Кто в списке</p>
+            {rows.length === 0 ? (
+                <p className={css.figures}>В этом месяце в списке никого.</p>
+            ) : (
+                <ul className={css.shareRows} aria-labelledby="rent-share-people">
+                    {rows.map((row) => (
+                        <li key={row.userId} className={css.shareRow}>
+                            <span className={css.shareName}>{row.name}</span>
+                            <span className={statusChipClass(row.month)}>
+                                {rentStatusText(row.month.status, row.month.overdue)}
+                            </span>
+                            <span className={css.shareRest}>{formatRubles(row.month.outstanding)}</span>
+                        </li>
+                    ))}
+                </ul>
+            )}
+        </div>
     );
 };
 
@@ -503,12 +649,12 @@ export const AdminRentPage: React.FC = () => {
         <div className={css.page}>
             <AppHeader title="Аренда" backTo="/admin" backLabel="К разделам" />
             <div className={css.shell}>
-                <p className={ui.lead}>
-                    Деньги за аренду студии за выбранный месяц: цель, что уже пришло
-                    и сколько ещё нужно. В журнал попадает каждый платёж, в том числе
-                    от тех, кого нет в списке. Ниже — кто делит долю.
-                    Часы репетиций на сумму не влияют. Оплата здесь только отмечается.
-                </p>
+                <div className={css.intro}>
+                    <p className={ui.lead}>Деньги за аренду студии за выбранный месяц.</p>
+                    <p className={css.caption}>
+                        Часы репетиций на сумму не влияют. Оплата здесь только отмечается.
+                    </p>
+                </div>
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
                 {notice ? <p className={ui.lead}>{notice}</p> : null}
                 {loading && !ledger ? <p className={ui.lead}>Загрузка…</p> : null}
@@ -536,48 +682,25 @@ export const AdminRentPage: React.FC = () => {
                                     ›
                                 </button>
                             </div>
-                            <div className={css.stats}>
-                                <p className={css.stat}>
-                                    <span className={css.statLabel}>Аренда студии целиком </span>
-                                    {summary.targetRubles == null ? (
-                                        <span className={`${css.statValue} ${css.statValuePhrase}`}>ещё не задана</span>
-                                    ) : (
-                                        <span className={css.statValue}>{formatRubles(summary.targetRubles)}</span>
-                                    )}
-                                </p>
-                                <p className={css.stat}>
-                                    <span className={css.statLabel}>Пришло </span>
-                                    <span className={css.statValue}>{formatRubles(summary.income)}</span>
-                                </p>
-                                {summary.stillNeeded != null ? (
-                                    <StillNeededTile stillNeeded={summary.stillNeeded} />
-                                ) : null}
-                            </div>
-                            <div className={css.quiet}>
-                                <p className={css.figures}>Начислено {formatRubles(summary.billed)}</p>
-                                <p className={css.figures}>Принято {formatRubles(summary.paid)}</p>
-                                <p className={css.figures}>Осталось {formatRubles(summary.outstanding)}</p>
-                            </div>
-                            {summary.overdue > 0 ? (
-                                <p className={css.due}>Из них просрочено {formatRubles(summary.overdue)}</p>
-                            ) : null}
+                            <GoalCard summary={summary} />
+                            <ShareFigures summary={summary} />
+                            <ShareList contributors={ledger.contributors} viewedMonth={viewedMonth} />
                         </section>
 
                         <section className={css.card} aria-label="Платежи">
                             <h2>Платежи</h2>
                             <p className={ui.lead}>
                                 За {formatRentMonthTitle(viewedMonth).toLowerCase()}.
-                                Если у человека из списка есть открытый долг за этот месяц,
-                                платёж закроет его. Иначе сумма просто входит в приход месяца.
+                                Если доля за этот месяц ещё открыта, платёж закроет её.
+                                Иначе сумма просто входит в приход месяца.
                             </p>
                             {monthPayments.length === 0 ? (
                                 <p className={ui.lead}>За этот месяц платежей нет.</p>
                             ) : (
-                                <ul className={css.payments}>
+                                <ul className={css.ledger}>
                                     {monthPayments.map((payment) => (
-                                        <li key={`${payment.source}-${payment.id}`} className={css.payment}>
-                                            <div>
-                                                <p className={css.totals}>{formatRubles(payment.amountRubles)}</p>
+                                        <li key={`${payment.source}-${payment.id}`} className={css.ledgerRow}>
+                                            <div className={css.ledgerMain}>
                                                 <p className={css.logMeta}>
                                                     {payment.payerName}
                                                     {' · '}
@@ -587,19 +710,26 @@ export const AdminRentPage: React.FC = () => {
                                                 </p>
                                                 {payment.note ? <p className={css.logMeta}>{payment.note}</p> : null}
                                             </div>
-                                            <button
-                                                type="button"
-                                                className={ui.secondary}
-                                                disabled={busy}
-                                                aria-label={`Удалить платёж ${formatRubles(payment.amountRubles)}, ${payment.payerName}`}
-                                                onClick={() => askDeletePayment(payment)}
-                                            >
-                                                Удалить
-                                            </button>
+                                            <div className={css.ledgerSide}>
+                                                <p className={css.ledgerAmount}>{formatRubles(payment.amountRubles)}</p>
+                                                <button
+                                                    type="button"
+                                                    className={ui.secondary}
+                                                    disabled={busy}
+                                                    aria-label={`Удалить платёж ${formatRubles(payment.amountRubles)}, ${payment.payerName}`}
+                                                    onClick={() => askDeletePayment(payment)}
+                                                >
+                                                    Удалить
+                                                </button>
+                                            </div>
                                         </li>
                                     ))}
                                 </ul>
                             )}
+                        </section>
+
+                        <section className={css.card} aria-label="Отметить платёж">
+                            <h2>Отметить платёж</h2>
                             <form
                                 className={ui.stack}
                                 onSubmit={(event) => {
@@ -901,8 +1031,11 @@ export const AdminRentPage: React.FC = () => {
                                         </button>
                                     </div>
                                 ) : null}
-                                {person.months.map((month) => (
-                                    <div key={month.month} className={css.month}>
+                                {orderPersonMonths(person.months, viewedMonth).map((month) => (
+                                    <div
+                                        key={month.month}
+                                        className={month.month === viewedMonth ? css.month : `${css.month} ${css.monthSecondary}`}
+                                    >
                                         <div className={css.monthHead}>
                                             <h4 className={css.monthTitle}>{formatRentMonthTitle(month.month)}</h4>
                                             <span className={statusChipClass(month)}>
