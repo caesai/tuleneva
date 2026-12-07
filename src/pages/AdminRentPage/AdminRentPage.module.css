@@ -101,6 +101,36 @@
     text-transform: capitalize;
 }
 
+.monthNav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.monthNav .viewTitle {
+    margin: 0;
+    flex: 1;
+    font-size: 20px;
+    font-weight: 650;
+    text-align: center;
+    text-transform: capitalize;
+}
+
+.hero {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 650;
+    line-height: 1.35;
+}
+
+.logMeta {
+    margin: 2px 0 0;
+    color: #767676;
+    font-size: 13px;
+    line-height: 1.4;
+}
+
 .figures {
     margin: 0;
     font-size: 14px;

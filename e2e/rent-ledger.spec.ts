@@ -47,7 +47,19 @@ const adminLedger = {
         targetRubles: null,
         billedGap: null,
         paidGap: null,
+        income: 4000,
+        stillNeeded: null,
     },
+    payments: [{
+        id: 'd'.repeat(24),
+        source: 'charge',
+        month: '2026-12',
+        amountRubles: 4000,
+        paidOn: '2026-12-06T09:00:00.000Z',
+        payerName: 'Борис',
+        userId: borisId,
+        note: '',
+    }],
     contributors: [
         {
             userId: annaId,
@@ -165,10 +177,28 @@ test('админ отмечает аренду, участник видит то
     await expect(page.getByRole('article', { name: 'Анна' })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole('article', { name: 'Борис' })).toBeVisible();
     await expect(page.getByText('Частично, просрочено')).toBeVisible();
+    await expect(page.getByText('Аренда студии целиком ещё не задана')).toBeVisible();
+    await expect(page.getByText('Пришло 4 000 ₽')).toBeVisible();
+    const log = page.getByRole('region', { name: 'Платежи' });
+    await expect(log.getByText(/Борис ·/)).toBeVisible();
+    await page.getByLabel('Кто заплатил').selectOption('other');
+    await page.getByLabel('Имя').fill('Пётр');
+    await page.getByLabel('Сумма платежа, рубли').fill('3000');
+    await page.getByLabel('Заметка').fill('перевод');
+    const movement = page.waitForRequest((request) => (
+        request.method() === 'POST' && request.url().includes('/api/rent/admin/payments')
+    ));
+    await page.getByRole('button', { name: 'Записать платёж' }).click();
+    expect((await movement).postDataJSON()).toMatchObject({
+        month: '2026-12',
+        amountRubles: 3000,
+        payerName: 'Пётр',
+        note: 'перевод',
+    });
     await page.getByRole('article', { name: 'Анна' }).getByRole('button', { name: 'Оплачено' }).click();
     await page.getByRole('article', { name: 'Борис' }).getByRole('button', { name: 'Частично' }).click();
     await page.getByLabel('Сколько приняли, ₽').fill('1000');
-    await page.getByRole('button', { name: 'Записать' }).click();
+    await page.getByRole('button', { name: 'Записать', exact: true }).click();
     await page.getByRole('article', { name: 'Борис' }).getByRole('button', { name: 'Списать' }).click();
     await expect(page.getByRole('dialog', { name: /Списать/ })).toBeVisible();
     await page.getByRole('button', { name: 'Списать месяц' }).click();
@@ -180,6 +210,8 @@ test('админ отмечает аренду, участник видит то
     await expect(page.getByText(/до 5 декабря 2026/)).toBeVisible();
     await expect(page.getByText('Борис')).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Оплачено' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Записать платёж' })).toHaveCount(0);
+    await expect(page.getByRole('region', { name: 'Платежи' })).toHaveCount(0);
 
     await page.goto('/app');
     await expect(page.getByRole('button', { name: 'Аренда' })).toBeVisible({ timeout: 20_000 });
