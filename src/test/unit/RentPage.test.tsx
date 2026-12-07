@@ -70,6 +70,7 @@ describe('RentPage', () => {
         );
 
         expect(await screen.findByText('10 000 ₽')).toBeInTheDocument();
+        expect(screen.queryByText('Сумму отмечает администратор студии.')).not.toBeInTheDocument();
         expect(screen.getByText('К оплате')).toBeInTheDocument();
         expect(screen.getByText(/до 5 января 2027/)).toBeInTheDocument();
         expect(screen.getByText('История')).toBeInTheDocument();

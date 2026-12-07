@@ -212,6 +212,7 @@ test('админ отмечает аренду, участник видит то
     await openApp(page, 'user', true);
     await page.goto('/app/rent');
     await expect(page.getByText('10 000 ₽', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Сумму отмечает администратор студии.')).toHaveCount(0);
     await expect(page.getByText('К оплате')).toBeVisible();
     await expect(page.getByText(/до 5 декабря 2026/)).toBeVisible();
     await expect(page.getByText('Борис')).toHaveCount(0);

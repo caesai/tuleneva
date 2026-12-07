@@ -126,7 +126,6 @@ export const RentPage: React.FC = () => {
                 ) : null}
                 {ledger?.contributor ? (
                     <>
-                        <p className={ui.lead}>Сумму отмечает администратор студии.</p>
                         {!ledger.active ? (
                             <p className={ui.lead}>Новые месяцы вам не начисляются. Ниже уже открытые.</p>
                         ) : null}
