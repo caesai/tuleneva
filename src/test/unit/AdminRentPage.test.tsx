@@ -124,15 +124,6 @@ const ok = (body: unknown) => ({
     json: async () => body,
 }) as Response;
 
-/**
- * Плитка собирает подпись и число из двух элементов. Смысл фразы тот же.
- * @param text Фраза целиком
- * @returns Матчер Testing Library
- */
-const tilePhrase = (text: string) => (_content: string, element: Element | null) => (
-    (element?.textContent ?? '').replace(/\s+/g, ' ').trim() === text
-);
-
 describe('AdminRentPage', () => {
     beforeEach(() => {
         vi.mocked(APIGetUsers).mockResolvedValue(ok([
@@ -173,13 +164,25 @@ describe('AdminRentPage', () => {
         expect(within(boris).getByText('Частично, просрочено')).toBeInTheDocument();
         expect(screen.getByText(/Сейчас 10 000 ₽ с человека/)).toBeInTheDocument();
         const totals = screen.getByRole('region', { name: 'Итоги месяца' });
-        expect(within(totals).getByText(tilePhrase('Аренда студии целиком 50 000 ₽'))).toBeInTheDocument();
-        expect(within(totals).getByText(tilePhrase('Пришло 4 000 ₽'))).toBeInTheDocument();
-        expect(within(totals).getByText(tilePhrase('До цели ещё 46 000 ₽'))).toBeInTheDocument();
+        expect(within(totals).getByText('цель 50 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Пришло 4 000 ₽ из 50 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('До цели ещё 46 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByRole('progressbar', { name: 'Пришло к цели' })).toHaveAttribute('aria-valuenow', '4000');
+        expect(within(totals).getByText('По долям')).toBeInTheDocument();
         expect(within(totals).getByText('Начислено 20 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Начислено меньше цели на 30 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Принято 4 000 ₽')).toBeInTheDocument();
-        expect(within(totals).getByText('Осталось 16 000 ₽')).toBeInTheDocument();
-        expect(within(totals).getByText('Из них просрочено 6 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Осталось по долям 16 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Просрочено 6 000 ₽')).toBeInTheDocument();
+        expect(within(totals).queryByText(/пришли не из списка/)).not.toBeInTheDocument();
+        const people = within(totals).getByRole('list', { name: 'Кто в списке' });
+        const peopleRows = within(people).getAllByRole('listitem');
+        expect(peopleRows.map((row) => row.textContent)).toEqual([
+            expect.stringContaining('Борис'),
+            expect.stringContaining('Анна'),
+        ]);
+        expect(peopleRows[0]).toHaveTextContent('6 000 ₽');
+        expect(within(people).queryByRole('button')).not.toBeInTheDocument();
 
         await user.click(within(anna).getByRole('button', { name: 'Оплачено' }));
         await waitFor(() => {
@@ -279,16 +282,21 @@ describe('AdminRentPage', () => {
         );
 
         const payments = await screen.findByRole('region', { name: 'Платежи' });
-        expect(within(payments).getByText('Борис')).toBeInTheDocument();
+        expect(within(payments).getByText(/Борис ·/)).toBeInTheDocument();
         expect(within(payments).getByText('4 000 ₽')).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Предыдущий месяц' })).toBeDisabled();
 
         await user.click(screen.getByRole('button', { name: 'Следующий месяц' }));
         const january = screen.getByRole('region', { name: 'Итоги месяца' });
         expect(within(january).getByRole('heading', { name: 'январь 2027' })).toBeInTheDocument();
-        expect(within(january).getByText(tilePhrase('Пришло 0 ₽'))).toBeInTheDocument();
-        expect(within(january).getByText(tilePhrase('До цели ещё 50 000 ₽'))).toBeInTheDocument();
+        expect(within(january).getByText('Пришло 0 ₽ из 50 000 ₽')).toBeInTheDocument();
+        expect(within(january).getByText('До цели ещё 50 000 ₽')).toBeInTheDocument();
+        expect(within(january).getByText('В этом месяце в списке никого.')).toBeInTheDocument();
         expect(screen.getByText('За этот месяц платежей нет.')).toBeInTheDocument();
+        const paymentsRegion = screen.getByRole('region', { name: 'Платежи' });
+        expect(within(paymentsRegion).queryByRole('button', { name: 'Записать платёж' })).not.toBeInTheDocument();
+        const mark = screen.getByRole('region', { name: 'Отметить платёж' });
+        expect(within(mark).getByRole('button', { name: 'Записать платёж' })).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
         expect(within(screen.getByRole('region', { name: 'Итоги месяца' })).getByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
@@ -307,8 +315,9 @@ describe('AdminRentPage', () => {
                 note: 'на карту',
             });
         });
-        expect(screen.getByText(tilePhrase('Пришло 7 000 ₽'))).toBeInTheDocument();
-        expect(screen.getByText(tilePhrase('До цели ещё 43 000 ₽'))).toBeInTheDocument();
+        expect(screen.getByText('Пришло 7 000 ₽ из 50 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText('До цели ещё 43 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText('ещё 3 000 ₽ пришли не из списка')).toBeInTheDocument();
         expect(screen.getByText('на карту')).toBeInTheDocument();
 
         vi.mocked(APIDeleteRentIncome).mockResolvedValue(ok(ledger));
@@ -328,5 +337,121 @@ describe('AdminRentPage', () => {
                 userId: guestId,
             });
         });
+    });
+
+    it('прячет разрыв, когда начисления совпали с целью, и не путает приход с принятым', async () => {
+        vi.mocked(APIGetRentAdmin).mockResolvedValue(ok({
+            ...ledger,
+            target: { amountRubles: 20000, effectiveMonth: '2026-12' },
+            targets: [{ amountRubles: 20000, effectiveMonth: '2026-12' }],
+        }));
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
+        expect(within(totals).getByText('цель 20 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Пришло 4 000 ₽ из 20 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('До цели ещё 16 000 ₽')).toBeInTheDocument();
+        expect(within(totals).queryByText(/меньше цели/)).not.toBeInTheDocument();
+        expect(within(totals).queryByText('Начисления совпадают с целью')).not.toBeInTheDocument();
+        expect(within(totals).queryByText(/пришли не из списка/)).not.toBeInTheDocument();
+    });
+
+    it('показывает деньги не из списка и фразу, когда пришло больше цели', async () => {
+        vi.mocked(APIGetRentAdmin).mockResolvedValue(ok({
+            ...ledger,
+            payments: [
+                ...ledger.payments,
+                {
+                    id: 'e'.repeat(24),
+                    source: 'income' as const,
+                    month: '2026-12',
+                    amountRubles: 60000,
+                    paidOn: '2026-12-07T09:00:00.000Z',
+                    payerName: 'Пётр',
+                    userId: null,
+                    note: '',
+                },
+            ],
+        }));
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
+        expect(within(totals).getByText('Пришло 64 000 ₽ из 50 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Больше цели на 14 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('ещё 60 000 ₽ пришли не из списка')).toBeInTheDocument();
+        expect(within(totals).getByText('Принято 4 000 ₽')).toBeInTheDocument();
+        const bar = within(totals).getByRole('progressbar', { name: 'Пришло к цели' });
+        expect(bar).toHaveAttribute('aria-valuenow', '50000');
+        expect(bar).toHaveAttribute('aria-valuetext', 'Больше цели на 14 000 ₽');
+    });
+
+    it('без цели не рисует полоску и не сравнивает начисления с пустой целью', async () => {
+        vi.mocked(APIGetRentAdmin).mockResolvedValue(ok({
+            ...ledger,
+            target: null,
+            targets: [],
+        }));
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
+        expect(within(totals).getByText('цель ещё не задана')).toBeInTheDocument();
+        expect(within(totals).getByText('Пришло 4 000 ₽')).toBeInTheDocument();
+        expect(within(totals).queryByRole('progressbar')).not.toBeInTheDocument();
+        expect(within(totals).queryByText(/До цели/)).not.toBeInTheDocument();
+        expect(within(totals).queryByText(/меньше цели/)).not.toBeInTheDocument();
+        expect(within(totals).getByText('Начислено 20 000 ₽')).toBeInTheDocument();
+    });
+
+    it('ставит просматриваемый месяц выше более ранних и не дублирует кнопки в коротком списке', async () => {
+        vi.mocked(APIGetRentAdmin).mockResolvedValue(ok({
+            ...ledger,
+            contributors: ledger.contributors.map((person) => (
+                person.userId === annaId
+                    ? {
+                        ...person,
+                        months: [
+                            {
+                                month: '2026-11',
+                                amountDue: 10000,
+                                paid: 10000,
+                                outstanding: 0,
+                                status: 'paid' as const,
+                                overdue: false,
+                                dueOn: '2026-11-05',
+                                waived: false,
+                                payments: [],
+                            },
+                            ...person.months,
+                        ],
+                    }
+                    : person
+            )),
+        }));
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        const anna = await screen.findByRole('article', { name: 'Анна' });
+        const titles = within(anna).getAllByRole('heading', { level: 4 });
+        expect(titles.map((node) => node.textContent)).toEqual(['декабрь 2026', 'ноябрь 2026']);
+        expect(within(anna).getByRole('button', { name: 'Оплачено' })).toBeInTheDocument();
+        expect(within(anna).getByRole('button', { name: 'Удалить ноябрь 2026, Анна' })).toBeInTheDocument();
+        const people = screen.getByRole('list', { name: 'Кто в списке' });
+        expect(within(people).queryByRole('button', { name: 'Оплачено' })).not.toBeInTheDocument();
+        expect(within(people).queryByText('ноябрь 2026')).not.toBeInTheDocument();
     });
 });
