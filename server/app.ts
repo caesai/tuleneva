@@ -35,6 +35,7 @@ import { createBooking } from './booking/createBooking';
 import { closeStudioDay, reopenStudioDay } from './booking/closedDays';
 import { latestBandNamesByUser } from './booking/latestBandNames';
 import { createMusicRouter } from './music/musicRoutes';
+import { createBookingStatsRouter } from './booking/statsRoutes';
 import { createRentRouter } from './rent/rentRoutes';
 import { deactivateContributor } from './rent/ledger';
 import { registerMusicHtmlRoutes } from './seo/musicHtml';
@@ -229,6 +230,15 @@ app.use('/api/music', createMusicRouter({
  * Уведомлений в Telegram здесь нет.
  */
 app.use('/api/rent', createRentRouter({
+    authenticateToken,
+    verifyUserExists,
+}));
+
+/**
+ * Сводка броней за месяц. Считается по слотам Rehearsal, аренду не читает.
+ * @route GET /api/bookings/stats
+ */
+app.use('/api/bookings', createBookingStatsRouter({
     authenticateToken,
     verifyUserExists,
 }));

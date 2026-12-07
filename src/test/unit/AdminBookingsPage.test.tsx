@@ -1,0 +1,134 @@
+/**
+ * @file Админ листает месяцы и видит часы и сессии, не явку.
+ */
+import { describe, expect, it, vi, beforeEach } from 'vitest';
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { MemoryRouter } from 'react-router-dom';
+import { AdminBookingsPage } from '@/pages/AdminBookingsPage/AdminBookingsPage.tsx';
+import { APIGetBookingStats } from '@/api/bookings.api.ts';
+import type { BookingMonthStats } from '../../../shared/bookingStats.ts';
+
+vi.mock('@/api/bookings.api.ts', async () => {
+    const actual = await vi.importActual<typeof import('@/api/bookings.api.ts')>('@/api/bookings.api.ts');
+    return {
+        ...actual,
+        APIGetBookingStats: vi.fn(),
+    };
+});
+
+const december: BookingMonthStats = {
+    month: '2026-12',
+    hours: 4,
+    sessions: 3,
+    byType: [
+        { type: 'rehearsal', label: 'Репетиция', hours: 2, sessions: 1 },
+        { type: 'recording', label: 'Запись', hours: 1, sessions: 1 },
+        { type: 'shooting', label: 'Съемка', hours: 1, sessions: 1 },
+    ],
+    members: [
+        {
+            userId: 'anna',
+            displayName: 'Анна Смирнова',
+            username: 'anna',
+            hours: 3,
+            sessions: 2,
+            byType: [
+                { type: 'rehearsal', label: 'Репетиция', hours: 2, sessions: 1 },
+                { type: 'recording', label: 'Запись', hours: 1, sessions: 1 },
+            ],
+        },
+        {
+            userId: 'boris',
+            displayName: 'Борис',
+            username: null,
+            hours: 1,
+            sessions: 1,
+            byType: [
+                { type: 'shooting', label: 'Съемка', hours: 1, sessions: 1 },
+            ],
+        },
+    ],
+};
+
+const emptyMonth = (month: string): BookingMonthStats => ({
+    month,
+    hours: 0,
+    sessions: 0,
+    byType: [],
+    members: [],
+});
+
+const jsonResponse = (body: BookingMonthStats, status = 200): Response => new Response(
+    JSON.stringify(body),
+    { status, headers: { 'Content-Type': 'application/json' } },
+);
+
+describe('AdminBookingsPage', () => {
+    beforeEach(() => {
+        vi.mocked(APIGetBookingStats).mockReset();
+        vi.mocked(APIGetBookingStats).mockImplementation(async (month) => {
+            if (month === '2027-01') {
+                return jsonResponse(emptyMonth('2027-01'));
+            }
+            if (month === '2026-11') {
+                return jsonResponse(emptyMonth('2026-11'));
+            }
+            return jsonResponse(december);
+        });
+    });
+
+    it('shows booked hours and sessions and moves between months', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AdminBookingsPage />
+            </MemoryRouter>,
+        );
+
+        const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
+        expect(within(totals).getByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
+        expect(within(totals).getByText('4 часа')).toBeInTheDocument();
+        expect(within(totals).getByText('3 сессии')).toBeInTheDocument();
+        expect(within(totals).getByText(
+            'Репетиция: 2 часа · 1 сессия, Запись: 1 час · 1 сессия, Съемка: 1 час · 1 сессия',
+        )).toBeInTheDocument();
+
+        const anna = screen.getByRole('listitem', { name: 'Анна Смирнова' });
+        expect(within(anna).getByText('3 часа · 2 сессии')).toBeInTheDocument();
+        expect(within(anna).getByText('@anna')).toBeInTheDocument();
+        expect(screen.getByRole('listitem', { name: 'Борис' })).toBeInTheDocument();
+        expect(screen.queryByText(/посещаем/i)).not.toBeInTheDocument();
+        expect(APIGetBookingStats).toHaveBeenCalledWith(null);
+
+        await user.click(screen.getByRole('button', { name: 'Следующий месяц' }));
+        await screen.findByRole('heading', { name: 'январь 2027' });
+        expect(screen.getByText('В этом месяце броней нет.')).toBeInTheDocument();
+        expect(APIGetBookingStats).toHaveBeenCalledWith('2027-01');
+
+        await user.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
+        await screen.findByRole('heading', { name: 'декабрь 2026' });
+
+        await user.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
+        await screen.findByRole('heading', { name: 'ноябрь 2026' });
+        expect(APIGetBookingStats).toHaveBeenCalledWith('2026-11');
+    });
+
+    it('shows the server error and does not invent an empty month', async () => {
+        vi.mocked(APIGetBookingStats).mockResolvedValue(new Response(
+            JSON.stringify({ message: 'Некорректный месяц' }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+        ));
+
+        render(
+            <MemoryRouter>
+                <AdminBookingsPage />
+            </MemoryRouter>,
+        );
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Некорректный месяц');
+        await waitFor(() => {
+            expect(screen.queryByRole('region', { name: 'Итоги месяца' })).not.toBeInTheDocument();
+        });
+    });
+});

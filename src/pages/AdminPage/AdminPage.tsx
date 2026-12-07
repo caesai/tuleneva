@@ -1,5 +1,6 @@
 /**
  * @file Список пользователей студии. Пока список пуст и запрос идёт, вместо спиннера — скелет строк.
+ * Отсюда же открываются аренда и статистика броней — это разные разделы.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -56,6 +57,10 @@ interface IInviteHistoryItem {
  * (`user?._id`, `user?.role`), чтобы исключить цикл
  * "новый объект user на каждый рендер → re-fetch → re-render → ...".
  * @returns {JSX.Element} Разметка страницы или прелоадер/сообщение об ошибке.
+ */
+/**
+ * Список пользователей и входы в разделы студии.
+ * @returns Страница /admin
  */
 export const AdminPage: React.FC = () => {
     const [users, setUsers] = useState<IUser[]>([]);
@@ -450,7 +455,10 @@ export const AdminPage: React.FC = () => {
             </AppHeader>
             {error ? <div className={css.error}>{error}</div> : null}
             <div className={css.shell}>
-            <Link className={css.rentLink} to="/admin/rent">Аренда студии</Link>
+            <nav className={css.sectionLinks} aria-label="Разделы студии">
+                <Link className={css.rentLink} to="/admin/rent">Аренда студии</Link>
+                <Link className={css.rentLink} to="/admin/bookings">Статистика броней</Link>
+            </nav>
             <div className={css.inviteSection}>
                 <button
                     className={css.inviteButton}

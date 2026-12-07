@@ -1,5 +1,6 @@
 /**
  * @file Маршруты приложения. Ленивые страницы при битом чанке обновляются один раз.
+ * Сводка броней живёт в админке отдельно от журнала аренды.
  */
 import React, { useEffect, useState, Suspense } from 'react';
 import { lazyWithRetry } from '@/boot/lazyWithRetry.ts';
@@ -50,6 +51,10 @@ const AdminMusicPage = lazyWithRetry(() =>
 
 const AdminRentPage = lazyWithRetry(() =>
     import('@/pages/AdminRentPage/AdminRentPage.tsx').then((m) => ({ default: m.AdminRentPage })),
+);
+
+const AdminBookingsPage = lazyWithRetry(() =>
+    import('@/pages/AdminBookingsPage/AdminBookingsPage.tsx').then((m) => ({ default: m.AdminBookingsPage })),
 );
 
 const RentPage = lazyWithRetry(() =>
@@ -241,6 +246,10 @@ const IndexPage: React.FC = () => {
     );
 };
 
+/**
+ * Корневой маршрутизатор студии.
+ * @returns Дерево маршрутов
+ */
 const App: React.FC = () => {
     const { launchParams: lp } = useSafeLaunchParams();
 
@@ -298,6 +307,14 @@ const App: React.FC = () => {
                                     element={
                                         <AdminRoute>
                                             <AdminRentPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/bookings"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminBookingsPage />
                                         </AdminRoute>
                                     }
                                 />
