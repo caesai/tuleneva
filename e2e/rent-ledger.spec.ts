@@ -175,12 +175,15 @@ test('админ отмечает аренду, участник видит то
     await openApp(page, 'admin', false);
     await page.goto('/admin/rent');
     const totals = page.getByRole('region', { name: 'Итоги месяца' });
-    await expect(totals.getByText('цель ещё не задана')).toBeVisible({ timeout: 20_000 });
-    await expect(totals.getByText('Пришло 4 000 ₽')).toBeVisible();
+    await expect(totals.getByText('4 000 ₽', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(totals.getByText('цель ещё не задана')).toHaveCount(0);
+    await expect(totals.getByText(/Пришло/)).toHaveCount(0);
     await expect(page.getByRole('article', { name: 'Анна' })).toHaveCount(0);
     await page.getByRole('button', { name: /^Платежи/ }).click();
     const log = page.getByRole('region', { name: 'Платежи' });
     await expect(log.getByText(/Борис ·/)).toBeVisible();
+    await expect(log.getByText(/Если доля за этот месяц/)).toHaveCount(0);
+    await expect(log.getByText(/входит в приход месяца/)).toHaveCount(0);
     await page.getByRole('button', { name: 'Закрыть' }).click();
     await page.getByRole('button', { name: 'Отметить платёж' }).click();
     await page.getByLabel('Кто заплатил').selectOption('other');
@@ -212,6 +215,7 @@ test('админ отмечает аренду, участник видит то
     await openApp(page, 'user', true);
     await page.goto('/app/rent');
     await expect(page.getByText('10 000 ₽', { exact: true })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Сумму отмечает администратор студии.')).toHaveCount(0);
     await expect(page.getByText('К оплате')).toBeVisible();
     await expect(page.getByText(/до 5 декабря 2026/)).toBeVisible();
     await expect(page.getByText('Борис')).toHaveCount(0);

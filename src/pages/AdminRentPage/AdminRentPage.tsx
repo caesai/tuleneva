@@ -2,7 +2,7 @@
  * @file Движение денег за аренду студии.
  * На странице цель месяца и короткий список людей.
  * Журнал, отметка платежа, цель и добавление человека открываются окном.
- * Доля правится на карточке человека. Онлайн-оплаты нет.
+ * Сумма правится на карточке человека. Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -199,8 +199,8 @@ const shareRowsForMonth = (
 };
 
 /**
- * Одна карточка цели месяца: что пришло, полоска и сколько ещё нужно.
- * Фразы «Цель закрыта» и «Больше цели на …» берутся из formatRentStillNeeded.
+ * Одна карточка цели месяца: сумма, полоска и сколько ещё нужно.
+ * Фразы «До цели ещё …», «Цель закрыта» и «Больше цели на …» берутся из formatRentStillNeeded.
  * @param props.summary Итоги выбранного месяца
  * @returns Карточка
  */
@@ -208,16 +208,13 @@ const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
     const target = summary.targetRubles;
     const percent = rentGoalPercent(summary.income, target);
     const arrived = target == null
-        ? `Пришло ${formatRubles(summary.income)}`
-        : `Пришло ${formatRubles(summary.income)} из ${formatRubles(target)}`;
+        ? formatRubles(summary.income)
+        : `${formatRubles(summary.income)} из ${formatRubles(target)}`;
     return (
         <div className={css.goal}>
             <div className={css.goalHead}>
                 <TargetIcon className={css.figureIcon} />
                 <div className={css.goalCopy}>
-                    <p className={css.goalCaption}>
-                        {target == null ? 'цель ещё не задана' : `цель ${formatRubles(target)}`}
-                    </p>
                     <p className={css.goalMain}>{arrived}</p>
                 </div>
             </div>
@@ -242,10 +239,10 @@ const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
 };
 
 /**
- * Общая доля списка: сумма одна на всех, кого уже добавили.
- * Те же поля и сохранение, что раньше были в отдельном окне.
+ * Общая сумма списка на карточке человека.
+ * Поле и сохранение без поясняющих строк.
  * @param props Журнал и поля формы
- * @returns Блок правки доли
+ * @returns Блок правки суммы
  */
 const ShareForm: React.FC<{
     ledger: RentAdminResponse;
@@ -266,16 +263,8 @@ const ShareForm: React.FC<{
     onWhen,
     onSubmit,
 }) => (
-    <section className={css.shareEdit} aria-label="Доля">
-        <p className={css.shareEditTitle}>Доля</p>
-        <p className={css.due}>Одинаковая сумма с каждого человека в списке.</p>
-        {ledger.rate ? (
-            <p className={css.totals}>
-                Сейчас {formatRubles(ledger.rate.amountRubles)} с человека, {formatRentMonthFrom(ledger.rate.effectiveMonth)}
-            </p>
-        ) : (
-            <p className={ui.lead}>Сумма ещё не задана. Пока её нет, начислений нет.</p>
-        )}
+    <section className={css.shareEdit} aria-label="Сумма">
+        <p className={css.shareEditTitle}>Сумма</p>
         <form
             className={ui.stack}
             onSubmit={(event) => {
@@ -848,11 +837,6 @@ export const AdminRentPage: React.FC = () => {
                             titleId="rent-payments-title"
                         >
                         <section className={css.sheetSection} aria-label="Платежи">
-                            <p className={ui.lead}>
-                                За {formatRentMonthTitle(viewedMonth).toLowerCase()}.
-                                Если доля за этот месяц ещё открыта, платёж закроет её.
-                                Иначе сумма просто входит в приход месяца.
-                            </p>
                             {monthPayments.length === 0 ? (
                                 <p className={ui.lead}>За этот месяц платежей нет.</p>
                             ) : (
