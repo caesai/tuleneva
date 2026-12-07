@@ -1,7 +1,7 @@
 /**
  * @file Сводка броней за месяц. Только admin и super_admin.
  * Часы и сессии — компактные плитки со значками, типы слота — чипы и серая полоска.
- * Цифры не связаны с взносом и не говорят, пришёл ли человек.
+ * Пояснения сверху нет. Цифры не связаны с взносом и не говорят, пришёл ли человек.
  */
 import React, { useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -142,12 +142,6 @@ export const AdminBookingsPage: React.FC = () => {
         <div className={css.page}>
             <AppHeader title="Брони" backTo="/admin" backLabel="К разделам" />
             <div className={css.shell}>
-                <p className={ui.lead}>
-                    Часы и сессии, которые ещё стоят в расписании. Месяц — календарь Москвы.
-                    Сессия — подряд идущие часы одного типа в один день. Отмена снимает слот,
-                    и он сюда не входит. Это брони, не явка: по календарю не видно, состоялись
-                    ли они. Взнос за аренду от этих цифр не меняется.
-                </p>
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
                 {loading && !stats ? <p className={ui.lead}>Загрузка…</p> : null}
                 {stats ? (

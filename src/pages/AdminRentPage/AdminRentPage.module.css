@@ -1,7 +1,7 @@
 /**
  * @file Журнал аренды в админке.
- * На странице карточка цели, тихий ряд долей и короткий список.
- * Журнал, формы и карточка человека — в окне.
+ * На странице карточка цели и короткий список.
+ * Журнал, формы и карточка человека — в окне. Доля — на карточке человека.
  * Те же поля и кнопки, что у списка пользователей.
  */
 .page {
@@ -63,19 +63,6 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
-}
-
-.intro {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
-.caption {
-    margin: 0;
-    color: #767676;
-    font-size: 13px;
-    line-height: 1.4;
 }
 
 .goal {
@@ -156,50 +143,25 @@
     border-radius: 999px;
 }
 
-.split {
-    display: flex;
-    gap: 2px;
-    width: 100%;
-    height: 8px;
-    margin-top: 4px;
-    border-radius: 999px;
-    background: #f3f3f3;
-    overflow: hidden;
-}
-
-.splitPaid,
-.splitOpen,
-.splitLate {
-    height: 100%;
-    flex-basis: 0;
-    min-width: 2px;
-}
-
-.splitPaid {
-    background: #111;
-}
-
-.splitOpen {
-    background: #bdbdbd;
-}
-
-.splitLate {
-    background: #767676;
-}
-
-.shares,
 .shareList {
     display: flex;
     flex-direction: column;
     gap: 4px;
 }
 
-.overdueLine {
+.shareEdit {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding-top: 8px;
+    border-top: 1px solid #e6e6e6;
+}
+
+.shareEditTitle {
     margin: 0;
-    color: #111;
     font-size: 15px;
     font-weight: 650;
-    line-height: 1.4;
+    color: #111;
 }
 
 .shareRows {
@@ -257,12 +219,6 @@
     font-weight: 650;
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
-}
-
-.quiet {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px 12px;
 }
 
 .roster {
