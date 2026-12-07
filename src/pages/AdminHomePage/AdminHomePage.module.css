@@ -1,6 +1,7 @@
 /**
  * @file Плитки разделов админки.
  * Те же поля, что у плиток аренды и броней: #111, #767676, рамка #e6e6e6, радиус 16px, без тени.
+ * Слева линейный значок 22px, как в шапке. Без заливки и без тени.
  */
 .page {
     background: #fff;
@@ -23,15 +24,30 @@
 
 .card {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
     min-width: 0;
     border: 1px solid #e6e6e6;
     border-radius: 16px;
     padding: 16px;
     background: #fff;
-    color: inherit;
+    color: #111;
     text-decoration: none;
+}
+
+.icon {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    display: block;
+}
+
+.copy {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
 }
 
 .card:hover,

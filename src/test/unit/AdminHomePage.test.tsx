@@ -42,9 +42,15 @@ describe('AdminHomePage', () => {
             </MemoryRouter>,
         );
 
-        expect(screen.getByRole('link', { name: /Участники/ })).toHaveAttribute('href', '/admin/users');
-        expect(screen.getByRole('link', { name: /Аренда/ })).toHaveAttribute('href', '/admin/rent');
-        expect(screen.getByRole('link', { name: /Брони/ })).toHaveAttribute('href', '/admin/bookings');
+        const users = screen.getByRole('link', { name: /Участники/ });
+        const rent = screen.getByRole('link', { name: /Аренда/ });
+        const bookings = screen.getByRole('link', { name: /Брони/ });
+        expect(users).toHaveAttribute('href', '/admin/users');
+        expect(rent).toHaveAttribute('href', '/admin/rent');
+        expect(bookings).toHaveAttribute('href', '/admin/bookings');
+        expect(users.querySelector('svg')).not.toBeNull();
+        expect(rent.querySelector('svg')).not.toBeNull();
+        expect(bookings.querySelector('svg')).not.toBeNull();
         expect(screen.queryByRole('link', { name: /Музыка/ })).not.toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'К расписанию' })).toHaveAttribute('href', '/app');
     });
@@ -57,7 +63,9 @@ describe('AdminHomePage', () => {
             </MemoryRouter>,
         );
 
-        expect(screen.getByRole('link', { name: /Музыка/ })).toHaveAttribute('href', '/admin/music');
+        const music = screen.getByRole('link', { name: /Музыка/ });
+        expect(music).toHaveAttribute('href', '/admin/music');
+        expect(music.querySelector('svg')).not.toBeNull();
         expect(screen.getByRole('link', { name: /Участники/ })).toBeInTheDocument();
     });
 });
