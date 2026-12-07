@@ -197,8 +197,12 @@ describe('AdminRentPage', () => {
         await user.click(within(people).getByRole('button', { name: /Анна/ }));
         const anna = screen.getByRole('article', { name: 'Анна' });
         expect(within(anna).getByText('К оплате')).toBeInTheDocument();
-        expect(within(anna).getByRole('region', { name: 'Доля' })).toBeInTheDocument();
-        expect(within(anna).getByText(/Сейчас 10 000 ₽ с человека/)).toBeInTheDocument();
+        expect(within(anna).getByRole('region', { name: 'Сумма' })).toBeInTheDocument();
+        expect(within(anna).getByText('Сумма')).toBeInTheDocument();
+        expect(within(anna).queryByText('Доля')).not.toBeInTheDocument();
+        expect(within(anna).queryByText('Одинаковая сумма с каждого человека в списке.')).not.toBeInTheDocument();
+        expect(within(anna).queryByText(/с человека/)).not.toBeInTheDocument();
+        expect(within(anna).queryByText('Сумма ещё не задана. Пока её нет, начислений нет.')).not.toBeInTheDocument();
         expect(within(anna).getByRole('button', { name: 'Убрать из списка' })).toBeInTheDocument();
         await user.click(within(anna).getByRole('button', { name: 'Оплачено' }));
         await waitFor(() => {
@@ -523,7 +527,7 @@ describe('AdminRentPage', () => {
         await user.click(screen.getByRole('button', { name: 'Добавить участника' }));
         const add = screen.getByRole('region', { name: 'Добавить участника' });
         expect(within(add).queryByRole('button', { name: 'Убрать из списка' })).not.toBeInTheDocument();
-        expect(within(add).queryByRole('region', { name: 'Доля' })).not.toBeInTheDocument();
+        expect(within(add).queryByRole('region', { name: 'Сумма' })).not.toBeInTheDocument();
         await user.selectOptions(within(add).getByRole('combobox', { name: 'Кого добавить' }), guestId);
         await user.click(within(add).getByRole('checkbox', { name: 'Списать текущий месяц' }));
         await user.click(within(add).getByRole('button', { name: 'Добавить' }));
@@ -562,6 +566,10 @@ describe('AdminRentPage', () => {
         await user.click(await screen.findByRole('button', { name: 'Добавить участника' }));
         const add = screen.getByRole('region', { name: 'Добавить участника' });
         expect(within(add).getByText('Сначала сохраните сумму.')).toBeInTheDocument();
+        expect(within(add).getByRole('region', { name: 'Сумма' })).toBeInTheDocument();
+        expect(within(add).queryByText('Доля')).not.toBeInTheDocument();
+        expect(within(add).queryByText('Одинаковая сумма с каждого человека в списке.')).not.toBeInTheDocument();
+        expect(within(add).queryByText('Сумма ещё не задана. Пока её нет, начислений нет.')).not.toBeInTheDocument();
         expect(within(add).queryByRole('combobox', { name: 'Кого добавить' })).not.toBeInTheDocument();
         await user.type(within(add).getByLabelText('Сумма в месяц, рубли'), '8000');
         await user.click(within(add).getByRole('button', { name: 'Сохранить' }));

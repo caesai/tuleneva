@@ -2,7 +2,7 @@
  * @file Движение денег за аренду студии.
  * На странице цель месяца и короткий список людей.
  * Журнал, отметка платежа, цель и добавление человека открываются окном.
- * Доля правится на карточке человека. Онлайн-оплаты нет.
+ * Сумма правится на карточке человека. Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -242,10 +242,10 @@ const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
 };
 
 /**
- * Общая доля списка: сумма одна на всех, кого уже добавили.
- * Те же поля и сохранение, что раньше были в отдельном окне.
+ * Общая сумма списка на карточке человека.
+ * Поле и сохранение без поясняющих строк.
  * @param props Журнал и поля формы
- * @returns Блок правки доли
+ * @returns Блок правки суммы
  */
 const ShareForm: React.FC<{
     ledger: RentAdminResponse;
@@ -266,16 +266,8 @@ const ShareForm: React.FC<{
     onWhen,
     onSubmit,
 }) => (
-    <section className={css.shareEdit} aria-label="Доля">
-        <p className={css.shareEditTitle}>Доля</p>
-        <p className={css.due}>Одинаковая сумма с каждого человека в списке.</p>
-        {ledger.rate ? (
-            <p className={css.totals}>
-                Сейчас {formatRubles(ledger.rate.amountRubles)} с человека, {formatRentMonthFrom(ledger.rate.effectiveMonth)}
-            </p>
-        ) : (
-            <p className={ui.lead}>Сумма ещё не задана. Пока её нет, начислений нет.</p>
-        )}
+    <section className={css.shareEdit} aria-label="Сумма">
+        <p className={css.shareEditTitle}>Сумма</p>
         <form
             className={ui.stack}
             onSubmit={(event) => {
