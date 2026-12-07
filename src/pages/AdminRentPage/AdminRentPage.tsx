@@ -199,8 +199,8 @@ const shareRowsForMonth = (
 };
 
 /**
- * Одна карточка цели месяца: что пришло, полоска и сколько ещё нужно.
- * Фразы «Цель закрыта» и «Больше цели на …» берутся из formatRentStillNeeded.
+ * Одна карточка цели месяца: сумма, полоска и сколько ещё нужно.
+ * Фразы «До цели ещё …», «Цель закрыта» и «Больше цели на …» берутся из formatRentStillNeeded.
  * @param props.summary Итоги выбранного месяца
  * @returns Карточка
  */
@@ -208,16 +208,13 @@ const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
     const target = summary.targetRubles;
     const percent = rentGoalPercent(summary.income, target);
     const arrived = target == null
-        ? `Пришло ${formatRubles(summary.income)}`
-        : `Пришло ${formatRubles(summary.income)} из ${formatRubles(target)}`;
+        ? formatRubles(summary.income)
+        : `${formatRubles(summary.income)} из ${formatRubles(target)}`;
     return (
         <div className={css.goal}>
             <div className={css.goalHead}>
                 <TargetIcon className={css.figureIcon} />
                 <div className={css.goalCopy}>
-                    <p className={css.goalCaption}>
-                        {target == null ? 'цель ещё не задана' : `цель ${formatRubles(target)}`}
-                    </p>
                     <p className={css.goalMain}>{arrived}</p>
                 </div>
             </div>
@@ -840,11 +837,6 @@ export const AdminRentPage: React.FC = () => {
                             titleId="rent-payments-title"
                         >
                         <section className={css.sheetSection} aria-label="Платежи">
-                            <p className={ui.lead}>
-                                За {formatRentMonthTitle(viewedMonth).toLowerCase()}.
-                                Если доля за этот месяц ещё открыта, платёж закроет её.
-                                Иначе сумма просто входит в приход месяца.
-                            </p>
                             {monthPayments.length === 0 ? (
                                 <p className={ui.lead}>За этот месяц платежей нет.</p>
                             ) : (
