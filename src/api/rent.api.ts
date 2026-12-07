@@ -1,6 +1,6 @@
 /**
  * @file Журнал аренды. Участник ходит в `/api/rent/me`, админ — в `/api/rent/admin`.
- * Оплаты онлайн нет: админ отмечает принятые рубли, списание или удаление.
+ * Оплаты онлайн нет: админ записывает, кто сколько перевёл, и может удалить платёж.
  */
 import { DEV_URL, getAuthHeaders } from '@/api/base.api.ts';
 
@@ -142,7 +142,7 @@ export const APIDeleteRentMonth = async (userId: string, month: string): Promise
 );
 
 /**
- * Очищает начисления, платежи и список платящих. Доля и цель остаются.
+ * Очищает начисления, платежи, отдельные приходы и список платящих. Доля и цель остаются.
  * @returns Ответ POST /api/rent/admin/reset
  */
 export const APIResetRentLedger = async (): Promise<Response> => (
@@ -150,6 +150,38 @@ export const APIResetRentLedger = async (): Promise<Response> => (
         method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify({ confirm: true }),
+    })
+);
+
+/**
+ * Записывает платёж за месяц: в открытый долг участника или отдельным приходом.
+ * @param body Месяц, сумма и либо userId, либо имя. Дата и заметка необязательны
+ * @returns Ответ POST /api/rent/admin/payments. 403, если роль не admin и не super_admin
+ */
+export const APIRecordRentMovement = async (body: {
+    month: string;
+    amountRubles: number;
+    userId?: string;
+    payerName?: string;
+    paidOn?: string;
+    note?: string;
+}): Promise<Response> => (
+    fetch(`${rentUrl}/admin/payments`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(body),
+    })
+);
+
+/**
+ * Удаляет отдельный приход, который не лежит в начислении.
+ * @param paymentId Id прихода
+ * @returns Ответ DELETE /api/rent/admin/income/:paymentId
+ */
+export const APIDeleteRentIncome = async (paymentId: string): Promise<Response> => (
+    fetch(`${rentUrl}/admin/income/${paymentId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
     })
 );
 

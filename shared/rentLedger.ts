@@ -69,7 +69,8 @@ export interface RentContributorView {
 /**
  * Итоги одного календарного месяца по всем, кто есть в списке.
  * Списание остаётся в `billed`, но не в `outstanding`.
- * Положительный разрыв — до цели не хватает, отрицательный — сумма больше цели.
+ * `paid` — только платежи в начисления. `income` — все деньги месяца,
+ * включая приходы не из списка. Положительный разрыв — до цели не хватает.
  */
 export interface RentCurrentSummary {
     month: string;
@@ -80,6 +81,25 @@ export interface RentCurrentSummary {
     targetRubles: number | null;
     billedGap: number | null;
     paidGap: number | null;
+    /** Все платежи месяца: доли и отдельные приходы. */
+    income: number;
+    /** Цель минус `income`. null, пока цель не задана. Отрицательное — пришло больше цели. */
+    stillNeeded: number | null;
+}
+
+/**
+ * Строка общего журнала платежей.
+ * `charge` — деньги легли в открытое начисление. `income` — отдельный приход.
+ */
+export interface RentPaymentLogEntry {
+    id: string;
+    source: 'charge' | 'income';
+    month: string;
+    amountRubles: number;
+    paidOn: string;
+    payerName: string;
+    userId: string | null;
+    note: string;
 }
 
 /** Журнал для admin / super_admin. */
@@ -92,6 +112,8 @@ export interface RentAdminResponse {
     target: RentRateView | null;
     targets: RentRateView[];
     summary: RentCurrentSummary;
+    /** Все платежи, новые сверху. Админский журнал фильтрует их по месяцу сам. */
+    payments: RentPaymentLogEntry[];
     contributors: RentContributorView[];
 }
 
@@ -267,15 +289,19 @@ export const assessRentMonth = (input: {
  * и сравнивает их с целью аренды студии, если она задана.
  * Месяцы другого ключа пропускаются. Списанный месяц входит в начисление
  * своей `amountDue`, но его остаток уже ноль.
+ * `standalone` — приходы, которые не лежат в начислениях. Их нельзя
+ * передавать повторно из платежей долей: иначе сумма задвоится.
  * @param month Ключ YYYY-MM
  * @param months Месяцы журнала, можно сразу всех участников
  * @param targetRubles Цель на этот месяц или null, если её ещё не задавали
- * @returns Итоги. Разрыв null, пока нет цели
+ * @param standalone Отдельные приходы. Чужой месяц в сумму не входит
+ * @returns Итоги. Разрыв и «ещё нужно» null, пока нет цели
  */
 export const summarizeRentMonth = (
     month: string,
     months: readonly Pick<RentMonthView, 'month' | 'amountDue' | 'paid' | 'outstanding' | 'overdue'>[],
     targetRubles: number | null,
+    standalone: readonly { month: string; amountRubles: number }[] = [],
 ): RentCurrentSummary => {
     let billed = 0;
     let paid = 0;
@@ -292,6 +318,13 @@ export const summarizeRentMonth = (
             overdue += entry.outstanding;
         }
     }
+    let extra = 0;
+    for (const entry of standalone) {
+        if (entry.month === month) {
+            extra += entry.amountRubles;
+        }
+    }
+    const income = paid + extra;
     return {
         month,
         billed,
@@ -301,7 +334,74 @@ export const summarizeRentMonth = (
         targetRubles,
         billedGap: targetRubles == null ? null : targetRubles - billed,
         paidGap: targetRubles == null ? null : targetRubles - paid,
+        income,
+        stillNeeded: targetRubles == null ? null : targetRubles - income,
     };
+};
+
+/**
+ * Собирает общий журнал платежей из начислений и отдельных приходов.
+ * Новые даты сверху. При равной дате выше строка с большим id.
+ * @param charges Платежи внутри начислений, уже с именем плательщика
+ * @param incomes Приходы не из начислений
+ * @returns Строки журнала
+ */
+export const assembleRentPaymentLog = (
+    charges: readonly {
+        userId: string;
+        month: string;
+        payerName: string;
+        payments: readonly {
+            id: string;
+            amountRubles: number;
+            recordedAt: string;
+            note?: string;
+        }[];
+    }[],
+    incomes: readonly {
+        id: string;
+        month: string;
+        amountRubles: number;
+        paidOn: string;
+        payerName: string;
+        userId: string | null;
+        note?: string;
+    }[],
+): RentPaymentLogEntry[] => {
+    const rows: RentPaymentLogEntry[] = [];
+    for (const charge of charges) {
+        for (const payment of charge.payments) {
+            rows.push({
+                id: payment.id,
+                source: 'charge',
+                month: charge.month,
+                amountRubles: payment.amountRubles,
+                paidOn: payment.recordedAt,
+                payerName: charge.payerName,
+                userId: charge.userId,
+                note: payment.note ?? '',
+            });
+        }
+    }
+    for (const income of incomes) {
+        rows.push({
+            id: income.id,
+            source: 'income',
+            month: income.month,
+            amountRubles: income.amountRubles,
+            paidOn: income.paidOn,
+            payerName: income.payerName,
+            userId: income.userId,
+            note: income.note ?? '',
+        });
+    }
+    rows.sort((left, right) => {
+        if (left.paidOn !== right.paidOn) {
+            return left.paidOn < right.paidOn ? 1 : -1;
+        }
+        return left.id < right.id ? 1 : -1;
+    });
+    return rows;
 };
 
 /**
@@ -386,6 +486,21 @@ export const formatRubles = (amount: number): string => {
     const digits = String(Math.abs(Math.trunc(amount)));
     const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
     return `${negative ? '−' : ''}${grouped} ₽`;
+};
+
+/**
+ * Сколько ещё нужно до цели студии по всем деньгам месяца.
+ * @param stillNeeded Положительное — не хватает, отрицательное — пришло больше, ноль — цель закрыта
+ * @returns Фраза для шапки админки
+ */
+export const formatRentStillNeeded = (stillNeeded: number): string => {
+    if (stillNeeded === 0) {
+        return 'Цель закрыта';
+    }
+    const amount = formatRubles(Math.abs(stillNeeded));
+    return stillNeeded > 0
+        ? `До цели ещё ${amount}`
+        : `Больше цели на ${amount}`;
 };
 
 /**

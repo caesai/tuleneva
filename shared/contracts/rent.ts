@@ -70,6 +70,20 @@ export const RentCurrentSummarySchema = z.object({
     targetRubles: rentRublesSchema.nullable(),
     billedGap: z.number().int().nullable(),
     paidGap: z.number().int().nullable(),
+    income: z.number().int().nonnegative(),
+    stillNeeded: z.number().int().nullable(),
+}).strict();
+
+/** Строка общего журнала платежей. `income` — приход не из начисления. */
+export const RentPaymentLogEntrySchema = z.object({
+    id: z.string().regex(/^[a-f\d]{24}$/i),
+    source: z.enum(['charge', 'income']),
+    month: rentMonthSchema,
+    amountRubles: rentRublesSchema,
+    paidOn: z.string().min(10),
+    payerName: z.string().min(1),
+    userId: z.string().regex(/^[a-f\d]{24}$/i).nullable(),
+    note: z.string(),
 }).strict();
 
 /** Полный журнал для admin / super_admin. */
@@ -82,6 +96,7 @@ export const RentAdminResponseSchema = z.object({
     target: RentRateViewSchema.nullable(),
     targets: z.array(RentRateViewSchema),
     summary: RentCurrentSummarySchema,
+    payments: z.array(RentPaymentLogEntrySchema),
     contributors: z.array(RentContributorViewSchema),
 }).strict();
 
@@ -108,6 +123,22 @@ export const AddRentContributorRequestSchema = z.object({
 export const RecordRentPaymentRequestSchema = z.object({
     amountRubles: rentRublesSchema,
 }).strict();
+
+/**
+ * Платёж в журнал месяца. Либо пользователь из базы, либо имя без аккаунта.
+ * Дата необязательна: без неё сервер ставит текущий момент.
+ */
+export const RecordRentMovementRequestSchema = z.object({
+    month: rentMonthSchema,
+    amountRubles: rentRublesSchema,
+    userId: z.string().regex(/^[a-f\d]{24}$/i).optional(),
+    payerName: z.string().trim().min(1).max(200).optional(),
+    paidOn: z.string().trim().min(8).max(40).optional(),
+    note: z.string().trim().max(500).optional(),
+}).strict().refine(
+    (body) => Boolean(body.userId) !== Boolean(body.payerName),
+    { message: 'Укажите, кто заплатил' },
+);
 
 /** Цель аренды студии целиком. Месяц не раньше текущего и не раньше декабря 2026. */
 export const SetRentTargetRequestSchema = z.object({

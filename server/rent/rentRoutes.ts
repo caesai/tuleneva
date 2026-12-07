@@ -8,6 +8,7 @@ import { requireAdmin } from '../auth/requireAdmin';
 import { requireDbUser } from '../auth/requireDbUser';
 import {
     AddRentContributorRequestSchema,
+    RecordRentMovementRequestSchema,
     RecordRentPaymentRequestSchema,
     RemoveRentContributorRequestSchema,
     ResetRentLedgerRequestSchema,
@@ -18,9 +19,12 @@ import {
     RentLedgerError,
     addContributor,
     deleteChargeMonth,
+    deleteIncome,
     deletePayment,
     getAdminLedger,
     getMyLedger,
+    parseRentPaidOn,
+    recordMovement,
     recordPayment,
     removeContributor,
     resetLedger,
@@ -97,7 +101,7 @@ export const createRentRouter = ({
 
     /**
      * @route GET /api/rent/admin
-     * @description Список платящих, ставка и остатки.
+     * @description Список платящих, ставка, цель, приходы и журнал платежей.
      * @access admin / super_admin
      * @returns Журнал студии
      */
@@ -195,6 +199,74 @@ export const createRentRouter = ({
                 new Date(),
                 parsed.data.eraseHistory === true,
             );
+            res.json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route POST /api/rent/admin/payments
+     * @description Платёж за месяц. Открытый долг участника закрывается так же,
+     * как отметка оплаты. Иначе сумма остаётся отдельным приходом и в цель входит.
+     * Начисление ради прихода не создаётся.
+     * @access admin / super_admin
+     * @param {string} req.body.month Месяц YYYY-MM, не раньше декабря 2026
+     * @param {number} req.body.amountRubles Целые рубли
+     * @param {string} [req.body.userId] Пользователь из базы. Не вместе с именем
+     * @param {string} [req.body.payerName] Имя без аккаунта. Не вместе с userId
+     * @param {string} [req.body.paidOn] Дата платежа. Без неё — сейчас
+     * @param {string} [req.body.note] Заметка
+     * @returns Журнал
+     */
+    router.post('/admin/payments', ...admin, async (req, res) => {
+        const dbUser = requireDbUser(req, res);
+        if (!dbUser) return;
+        const parsed = RecordRentMovementRequestSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ message: 'Проверьте платёж' });
+            return;
+        }
+        let paidOn: Date | undefined;
+        if (parsed.data.paidOn) {
+            const date = parseRentPaidOn(parsed.data.paidOn);
+            if (!date) {
+                res.status(400).json({ message: 'Проверьте дату платежа' });
+                return;
+            }
+            paidOn = date;
+        }
+        try {
+            const body = await recordMovement({
+                month: parsed.data.month,
+                amountRubles: parsed.data.amountRubles,
+                actorId: String(dbUser._id),
+                now: new Date(),
+                userId: parsed.data.userId,
+                payerName: parsed.data.payerName,
+                paidOn,
+                note: parsed.data.note,
+            });
+            res.json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route DELETE /api/rent/admin/income/:paymentId
+     * @description Удаляет отдельный приход. Начисления долей не меняет.
+     * @access admin / super_admin
+     * @param {string} req.params.paymentId Id прихода
+     * @returns Журнал
+     */
+    router.delete('/admin/income/:paymentId', ...admin, async (req, res) => {
+        if (!requireDbUser(req, res)) return;
+        try {
+            const body = await deleteIncome({
+                paymentId: routeParam(req.params.paymentId),
+                now: new Date(),
+            });
             res.json(body);
         } catch (err) {
             sendRentError(res, err);
@@ -309,7 +381,7 @@ export const createRentRouter = ({
 
     /**
      * @route POST /api/rent/admin/reset
-     * @description Удаляет начисления, платежи и список платящих.
+     * @description Удаляет начисления, платежи, отдельные приходы и список платящих.
      * Доля каждого и цель студии остаются. Без `{ confirm: true }` ничего не стирает.
      * @access admin / super_admin
      * @param {true} req.body.confirm Подтверждение очистки

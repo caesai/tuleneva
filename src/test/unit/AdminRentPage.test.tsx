@@ -9,9 +9,11 @@ import { AdminRentPage } from '@/pages/AdminRentPage/AdminRentPage.tsx';
 import { APIGetUsers } from '@/api/user.api.ts';
 import {
     APIAddRentContributor,
+    APIDeleteRentIncome,
     APIDeleteRentMonth,
     APIDeleteRentPayment,
     APIGetRentAdmin,
+    APIRecordRentMovement,
     APIRecordRentPayment,
     APIRemoveRentContributor,
     APIResetRentLedger,
@@ -33,6 +35,8 @@ vi.mock('@/api/rent.api.ts', () => ({
     APIRemoveRentContributor: vi.fn(),
     APIRecordRentPayment: vi.fn(),
     APIDeleteRentPayment: vi.fn(),
+    APIDeleteRentIncome: vi.fn(),
+    APIRecordRentMovement: vi.fn(),
     APIDeleteRentMonth: vi.fn(),
     APIResetRentLedger: vi.fn(),
     APIWaiveRentMonth: vi.fn(),
@@ -60,7 +64,19 @@ const ledger: RentAdminResponse = {
         targetRubles: 50000,
         billedGap: 30000,
         paidGap: 46000,
+        income: 4000,
+        stillNeeded: 46000,
     },
+    payments: [{
+        id: paymentId,
+        source: 'charge',
+        month: '2026-12',
+        amountRubles: 4000,
+        paidOn: '2026-12-06T09:00:00.000Z',
+        payerName: 'Борис',
+        userId: borisId,
+        note: '',
+    }],
     contributors: [
         {
             userId: annaId,
@@ -127,6 +143,8 @@ describe('AdminRentPage', () => {
         vi.mocked(APIDeleteRentPayment).mockResolvedValue(ok(ledger));
         vi.mocked(APIDeleteRentMonth).mockResolvedValue(ok(ledger));
         vi.mocked(APIResetRentLedger).mockResolvedValue(ok(ledger));
+        vi.mocked(APIRecordRentMovement).mockResolvedValue(ok(ledger));
+        vi.mocked(APIDeleteRentIncome).mockResolvedValue(ok(ledger));
         vi.mocked(APIAddRentContributor).mockReset();
         vi.mocked(APIRemoveRentContributor).mockReset();
     });
@@ -145,12 +163,13 @@ describe('AdminRentPage', () => {
         expect(within(boris).getByText('Частично, просрочено')).toBeInTheDocument();
         expect(screen.getByText(/Сейчас 10 000 ₽ с человека/)).toBeInTheDocument();
         const totals = screen.getByRole('region', { name: 'Итоги месяца' });
+        expect(within(totals).getByText('Аренда студии целиком 50 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('Пришло 4 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText('До цели ещё 46 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Начислено 20 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Принято 4 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Осталось 16 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Из них просрочено 6 000 ₽')).toBeInTheDocument();
-        expect(within(totals).getByText('Начислено меньше цели на 30 000 ₽')).toBeInTheDocument();
-        expect(within(totals).getByText('Принято меньше цели на 46 000 ₽')).toBeInTheDocument();
 
         await user.click(within(anna).getByRole('button', { name: 'Оплачено' }));
         await waitFor(() => {
@@ -220,6 +239,84 @@ describe('AdminRentPage', () => {
         await user.click(screen.getByRole('button', { name: 'Да, очистить' }));
         await waitFor(() => {
             expect(APIResetRentLedger).toHaveBeenCalled();
+        });
+    });
+
+    it('показывает журнал месяца и записывает платёж не из списка', async () => {
+        const user = userEvent.setup();
+        const incomeId = 'e'.repeat(24);
+        const guestId = 'c'.repeat(24);
+        vi.mocked(APIRecordRentMovement).mockImplementation(async (body) => ok({
+            ...ledger,
+            payments: [
+                ...ledger.payments,
+                {
+                    id: incomeId,
+                    source: 'income' as const,
+                    month: body.month,
+                    amountRubles: body.amountRubles,
+                    paidOn: '2026-12-07T09:00:00.000Z',
+                    payerName: body.payerName ?? 'Гость',
+                    userId: body.userId ?? null,
+                    note: body.note ?? '',
+                },
+            ],
+        }));
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        const payments = await screen.findByRole('region', { name: 'Платежи' });
+        expect(within(payments).getByText('Борис')).toBeInTheDocument();
+        expect(within(payments).getByText('4 000 ₽')).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Предыдущий месяц' })).toBeDisabled();
+
+        await user.click(screen.getByRole('button', { name: 'Следующий месяц' }));
+        const january = screen.getByRole('region', { name: 'Итоги месяца' });
+        expect(within(january).getByRole('heading', { name: 'январь 2027' })).toBeInTheDocument();
+        expect(within(january).getByText('Пришло 0 ₽')).toBeInTheDocument();
+        expect(within(january).getByText('До цели ещё 50 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText('За этот месяц платежей нет.')).toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
+        expect(within(screen.getByRole('region', { name: 'Итоги месяца' })).getByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
+
+        await user.selectOptions(screen.getByRole('combobox', { name: 'Кто заплатил' }), 'other');
+        await user.type(screen.getByLabelText('Имя'), 'Пётр');
+        await user.type(screen.getByLabelText('Сумма платежа, рубли'), '3000');
+        await user.type(screen.getByLabelText('Заметка'), 'на карту');
+        expect(screen.getByLabelText('Дата платежа')).toHaveValue('');
+        await user.click(screen.getByRole('button', { name: 'Записать платёж' }));
+        await waitFor(() => {
+            expect(APIRecordRentMovement).toHaveBeenCalledWith({
+                month: '2026-12',
+                amountRubles: 3000,
+                payerName: 'Пётр',
+                note: 'на карту',
+            });
+        });
+        expect(screen.getByText('Пришло 7 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText('До цели ещё 43 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText('на карту')).toBeInTheDocument();
+
+        vi.mocked(APIDeleteRentIncome).mockResolvedValue(ok(ledger));
+        await user.click(screen.getByRole('button', { name: 'Удалить платёж 3 000 ₽, Пётр' }));
+        await user.click(screen.getByRole('button', { name: 'Удалить платёж' }));
+        await waitFor(() => {
+            expect(APIDeleteRentIncome).toHaveBeenCalledWith(incomeId);
+        });
+
+        await user.selectOptions(screen.getByRole('combobox', { name: 'Кто заплатил' }), guestId);
+        await user.type(screen.getByLabelText('Сумма платежа, рубли'), '1500');
+        await user.click(screen.getByRole('button', { name: 'Записать платёж' }));
+        await waitFor(() => {
+            expect(APIRecordRentMovement).toHaveBeenCalledWith({
+                month: '2026-12',
+                amountRubles: 1500,
+                userId: guestId,
+            });
         });
     });
 });

@@ -6,7 +6,9 @@ import {
     RENT_DUE_DAY,
     RENT_LEDGER_START_MONTH,
     applicableRentRate,
+    assembleRentPaymentLog,
     assessRentMonth,
+    formatRentStillNeeded,
     formatRentTargetGap,
     formatRubles,
     isRentMonthOverdue,
@@ -124,18 +126,62 @@ describe('rent month status', () => {
             targetRubles: 50000,
             billedGap: 30000,
             paidGap: 46000,
+            income: 4000,
+            stillNeeded: 46000,
         });
         expect(summarizeRentMonth(december, months, null)).toMatchObject({
             targetRubles: null,
             billedGap: null,
             paidGap: null,
             billed: 20000,
+            income: 4000,
+            stillNeeded: null,
         });
         expect(summarizeRentMonth(december, months, 15000).billedGap).toBe(-5000);
+        expect(summarizeRentMonth(december, months, 50000, [
+            { month: december, amountRubles: 10000 },
+            { month: '2027-01', amountRubles: 9000 },
+        ])).toMatchObject({
+            paid: 4000,
+            paidGap: 46000,
+            income: 14000,
+            stillNeeded: 36000,
+        });
         expect(formatRentTargetGap('billed', 30000)).toBe('Начислено меньше цели на 30 000 ₽');
         expect(formatRentTargetGap('paid', -1000)).toBe('Принято больше цели на 1 000 ₽');
         expect(formatRentTargetGap('billed', 0)).toBe('Начисления совпадают с целью');
         expect(formatRentTargetGap('paid', 0)).toBe('Принятое совпадает с целью');
         expect(formatRentTargetGap('paid', null)).toBe('');
+        expect(formatRentStillNeeded(46000)).toBe('До цели ещё 46 000 ₽');
+        expect(formatRentStillNeeded(0)).toBe('Цель закрыта');
+        expect(formatRentStillNeeded(-1000)).toBe('Больше цели на 1 000 ₽');
+    });
+
+    it('puts the newest payment first and keeps a standalone row separate', () => {
+        const rows = assembleRentPaymentLog(
+            [{
+                userId: 'a'.repeat(24),
+                month: december,
+                payerName: 'Анна',
+                payments: [{
+                    id: 'b'.repeat(24),
+                    amountRubles: 4000,
+                    recordedAt: '2026-12-03T09:00:00.000Z',
+                    note: 'доля',
+                }],
+            }],
+            [{
+                id: 'c'.repeat(24),
+                month: december,
+                amountRubles: 1500,
+                paidOn: '2026-12-06T09:00:00.000Z',
+                payerName: 'Пётр',
+                userId: null,
+                note: '',
+            }],
+        );
+        expect(rows.map((row) => row.payerName)).toEqual(['Пётр', 'Анна']);
+        expect(rows[0]).toMatchObject({ source: 'income', userId: null, amountRubles: 1500 });
+        expect(rows[1]).toMatchObject({ source: 'charge', note: 'доля', userId: 'a'.repeat(24) });
     });
 });

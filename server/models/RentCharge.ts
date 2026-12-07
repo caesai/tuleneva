@@ -3,6 +3,7 @@
  * `amountDue` — ставка, которая действовала, когда месяц открыли
  * или когда её ещё можно было поменять (нет платежей и нет списания).
  * У платежа есть свой id: по нему админ удаляет одну принятую сумму.
+ * Заметка к платежу видна в админском журнале и в личный ответ не входит.
  */
 import mongoose, { type HydratedDocument, type Model, type Types } from 'mongoose';
 
@@ -12,6 +13,8 @@ export interface RentPaymentDoc {
     amountRubles: number;
     recordedAt: Date;
     recordedBy: string;
+    /** Заметка к платежу. В личный журнал не отдаётся. */
+    note?: string;
 }
 
 /** Месяц одного участника. */
@@ -44,6 +47,11 @@ const rentPaymentSchema = new mongoose.Schema(
         recordedBy: {
             type: String,
             required: true,
+        },
+        note: {
+            type: String,
+            default: '',
+            maxlength: 500,
         },
     },
     { _id: true },
