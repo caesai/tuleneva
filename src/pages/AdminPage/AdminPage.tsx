@@ -1,6 +1,6 @@
 /**
  * @file Список пользователей студии. Пока список пуст и запрос идёт, вместо спиннера — скелет строк.
- * Отсюда же открываются аренда и статистика броней — это разные разделы.
+ * Разделы студии открываются с главной админки, не отсюда.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
@@ -20,14 +20,12 @@ import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import css from './AdminPage.module.css';
 import { useAuth } from '@/hooks/useAuth.ts';
-import { Link } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import ui from '@/theme/ui.module.css';
 import {
     canAssignRole,
     canDeleteUser,
     isAdminLike,
-    isSuperAdmin,
 } from '@/utils/rolePermissions.ts';
 import { ROLE_LABELS, UserCard, type IRoleLogEntry } from './UserCard.tsx';
 import { useWebSocket, type WebSocketMessage } from '@/hooks/useWebSocket.ts';
@@ -48,7 +46,7 @@ interface IInviteHistoryItem {
  * @description Страница администратора для управления пользователями: смена роли,
  * удаление, генерация инвайт-ссылок (Telegram Mini App / веб). Доступна только
  * пользователям с ролью admin или super_admin (проверка через {@link isAdminLike}).
- * Журнал общей аренды открывается отсюда, это не отдельное приложение.
+ * Журнал аренды и остальные разделы открываются с главной админки.
  *
  * Список грузится только после `authStatus === 'authenticated'`. Пока сессия
  * не готова, на экране лоадер, а не ошибка и не редирект. 401/403 на первом
@@ -59,8 +57,8 @@ interface IInviteHistoryItem {
  * @returns {JSX.Element} Разметка страницы или прелоадер/сообщение об ошибке.
  */
 /**
- * Список пользователей и входы в разделы студии.
- * @returns Страница /admin
+ * Список пользователей студии.
+ * @returns Страница /admin/users
  */
 export const AdminPage: React.FC = () => {
     const [users, setUsers] = useState<IUser[]>([]);
@@ -448,17 +446,9 @@ export const AdminPage: React.FC = () => {
 
     return (
         <div className={css.adminPage}>
-            <AppHeader title="Управление пользователями" backTo="/app" backLabel="Назад">
-                {user && isSuperAdmin(user.role) ? (
-                    <Link className={css.musicAdminLink} to="/admin/music">Музыка</Link>
-                ) : null}
-            </AppHeader>
+            <AppHeader title="Управление пользователями" backTo="/admin" backLabel="К разделам" />
             {error ? <div className={css.error}>{error}</div> : null}
             <div className={css.shell}>
-            <nav className={css.sectionLinks} aria-label="Разделы студии">
-                <Link className={css.rentLink} to="/admin/rent">Аренда студии</Link>
-                <Link className={css.rentLink} to="/admin/bookings">Статистика броней</Link>
-            </nav>
             <div className={css.inviteSection}>
                 <button
                     className={css.inviteButton}

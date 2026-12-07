@@ -501,7 +501,7 @@ export const AdminRentPage: React.FC = () => {
 
     return (
         <div className={css.page}>
-            <AppHeader title="Аренда" backTo="/admin" backLabel="К пользователям" />
+            <AppHeader title="Аренда" backTo="/admin" backLabel="К разделам" />
             <div className={css.shell}>
                 <p className={ui.lead}>
                     Деньги за аренду студии за выбранный месяц: цель, что уже пришло

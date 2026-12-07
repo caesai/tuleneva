@@ -1,5 +1,5 @@
 /**
- * @file Список пользователей. Ссылки разделов — те же кнопки, что и раньше.
+ * @file Список пользователей. Разделы студии открываются с главной админки.
  */
 .adminPage {
     background: #fff;
@@ -227,44 +227,6 @@
     border: 1px solid #e6e6e6;
 }
 
-.sectionLinks {
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
-    margin-bottom: 12px;
-}
-
-.rentLink {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    min-height: 44px;
-    border: 1px solid #e6e6e6;
-    border-radius: 12px;
-    color: #111;
-    background: #fff;
-    font-size: 15px;
-    font-weight: 650;
-    text-decoration: none;
-}
-
-.rentLink:focus-visible {
-    outline: 2px solid #111;
-    outline-offset: 2px;
-}
-
-.musicAdminLink {
-    display: inline-flex;
-    align-items: center;
-    min-height: 44px;
-    padding: 0 12px;
-    color: #111;
-    font-size: 15px;
-    font-weight: 650;
-    text-decoration: none;
-    border-radius: 12px;
-}
-
 .filters {
     display: flex;
     gap: 8px;
@@ -446,7 +408,6 @@
 .menuItem:focus-visible,
 .search:focus-visible,
 .roleSelect:focus-visible,
-.musicAdminLink:focus-visible,
 .deleteButton:focus-visible {
     outline: 2px solid #111;
     outline-offset: 2px;

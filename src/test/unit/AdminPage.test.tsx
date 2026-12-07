@@ -85,6 +85,19 @@ describe('AdminPage', () => {
         vi.mocked(APIGetUsers).mockClear();
     });
 
+    it('возвращает к разделам админки, без прежних ссылок на аренду и брони', async () => {
+        render(
+            <MemoryRouter>
+                <AdminPage />
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
+        expect(screen.queryByRole('link', { name: 'Аренда студии' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: 'Статистика броней' })).not.toBeInTheDocument();
+        expect(await screen.findByText('Guest')).toBeInTheDocument();
+    });
+
     it('повторяет список пользователей один раз после 403', async () => {
         vi.mocked(APIGetUsers)
             .mockResolvedValueOnce({

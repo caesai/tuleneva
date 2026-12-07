@@ -166,6 +166,7 @@ describe('AdminRentPage', () => {
             </MemoryRouter>,
         );
 
+        expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
         const anna = await screen.findByRole('article', { name: 'Анна' });
         const boris = screen.getByRole('article', { name: 'Борис' });
         expect(within(anna).getByText('К оплате')).toBeInTheDocument();
