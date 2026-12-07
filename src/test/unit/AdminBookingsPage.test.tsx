@@ -87,6 +87,8 @@ describe('AdminBookingsPage', () => {
         );
 
         expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
+        expect(screen.queryByText(/Часы и сессии, которые ещё стоят в расписании/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Взнос за аренду от этих цифр не меняется/)).not.toBeInTheDocument();
         const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
         expect(within(totals).getByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
         expect(within(totals).getByText('Часы')).toBeInTheDocument();

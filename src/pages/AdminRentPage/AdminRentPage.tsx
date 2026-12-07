@@ -1,8 +1,8 @@
 /**
  * @file Движение денег за аренду студии.
- * На странице цель, тихий ряд «По долям» и короткий список людей.
- * Журнал, отметка платежа, настройки и карточка человека открываются окном.
- * Онлайн-оплаты нет.
+ * На странице цель месяца и короткий список людей.
+ * Журнал, отметка платежа, цель и добавление человека открываются окном.
+ * Доля правится на карточке человека. Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -11,7 +11,6 @@ import {
     ListIcon,
     PeopleIcon,
     PlusIcon,
-    SplitIcon,
     TargetIcon,
     TrashIcon,
 } from '@/components/Icons/Icons.tsx';
@@ -43,7 +42,6 @@ import {
     formatRentMonthFrom,
     formatRentMonthTitle,
     formatRentStillNeeded,
-    formatRentTargetGap,
     formatRubles,
     rentDisplayName,
     rentStatusText,
@@ -61,7 +59,6 @@ import {
 type RentSheet =
     | { kind: 'payments' }
     | { kind: 'mark' }
-    | { kind: 'rate' }
     | { kind: 'target' }
     | { kind: 'roster' }
     | { kind: 'person'; userId: string }
@@ -161,7 +158,7 @@ const orderPersonMonths = (months: readonly RentMonthView[], viewedMonth: string
 );
 
 /**
- * Кто делит долю в просматриваемом месяце.
+ * Кто в списке в просматриваемом месяце.
  * Сначала просрочка, затем прочий остаток, затем закрытые месяцы.
  * @param contributors Участники журнала
  * @param viewedMonth Ключ на экране
@@ -245,68 +242,89 @@ const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
 };
 
 /**
- * Части полоски «По долям» от начисленного: принято, ещё не просрочено, просрочено.
- * Списание и прочий разрыв остаются фоном дорожки.
- * @param summary Итоги месяца
- * @returns Доли для flex-grow или null, если начислений нет
+ * Общая доля списка: сумма одна на всех, кого уже добавили.
+ * Те же поля и сохранение, что раньше были в отдельном окне.
+ * @param props Журнал и поля формы
+ * @returns Блок правки доли
  */
-const shareSplitParts = (summary: RentCurrentSummary): { paid: number; open: number; late: number } | null => {
-    const billed = summary.billed;
-    if (billed <= 0) {
-        return null;
-    }
-    const paid = Math.max(0, Math.min(summary.paid, billed));
-    const late = Math.max(0, Math.min(summary.overdue, billed - paid));
-    const open = Math.max(0, Math.min(Math.max(0, summary.outstanding - summary.overdue), billed - paid - late));
-    return { paid, open, late };
-};
-
-/**
- * Тихие итоги долей. Это не вторая «сколько ещё до цели».
- * Строка разрыва есть, только когда начисления не совпали с целью.
- * «Не из списка» — только когда приход и принятое различаются.
- * Полоска серая: принято, остаток, просрочка.
- * @param props.summary Итоги выбранного месяца
- * @returns Блок «По долям»
- */
-const ShareFigures: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
-    const gap = summary.billedGap == null || summary.billedGap === 0
-        ? ''
-        : formatRentTargetGap('billed', summary.billedGap);
-    const outside = summary.income - summary.paid;
-    const split = shareSplitParts(summary);
-    return (
-        <div className={css.shares}>
-            <p className={css.sharesLabel}>
-                <SplitIcon className={css.figureIcon} />
-                По долям
+const ShareForm: React.FC<{
+    ledger: RentAdminResponse;
+    amount: string;
+    when: 'current' | 'next';
+    busy: boolean;
+    note: string | null;
+    onAmount: (value: string) => void;
+    onWhen: (value: 'current' | 'next') => void;
+    onSubmit: () => void;
+}> = ({
+    ledger,
+    amount,
+    when,
+    busy,
+    note,
+    onAmount,
+    onWhen,
+    onSubmit,
+}) => (
+    <section className={css.shareEdit} aria-label="Доля">
+        <p className={css.shareEditTitle}>Доля</p>
+        <p className={css.due}>Одинаковая сумма с каждого человека в списке.</p>
+        {ledger.rate ? (
+            <p className={css.totals}>
+                Сейчас {formatRubles(ledger.rate.amountRubles)} с человека, {formatRentMonthFrom(ledger.rate.effectiveMonth)}
             </p>
-            <div className={css.quiet}>
-                <p className={css.figures}>Начислено {formatRubles(summary.billed)}</p>
-                <p className={css.figures}>Принято {formatRubles(summary.paid)}</p>
-                <p className={css.figures}>Осталось по долям {formatRubles(summary.outstanding)}</p>
+        ) : (
+            <p className={ui.lead}>Сумма ещё не задана. Пока её нет, начислений нет.</p>
+        )}
+        <form
+            className={ui.stack}
+            onSubmit={(event) => {
+                event.preventDefault();
+                onSubmit();
+            }}
+        >
+            <label className={ui.label}>
+                Новая сумма, ₽
+                <input
+                    className={ui.field}
+                    inputMode="numeric"
+                    autoComplete="off"
+                    value={amount}
+                    onChange={(event) => onAmount(event.target.value)}
+                    aria-label="Сумма в месяц, рубли"
+                />
+            </label>
+            {ledger.rate ? (
+                <fieldset className={css.choice}>
+                    <label>
+                        <input
+                            type="radio"
+                            name="rent-when"
+                            checked={when === 'current'}
+                            onChange={() => onWhen('current')}
+                        />
+                        С этого месяца
+                    </label>
+                    <label>
+                        <input
+                            type="radio"
+                            name="rent-when"
+                            checked={when === 'next'}
+                            onChange={() => onWhen('next')}
+                        />
+                        Со следующего месяца
+                    </label>
+                </fieldset>
+            ) : null}
+            {note ? <p className={ui.lead}>{note}</p> : null}
+            <div className={ui.actions}>
+                <button type="submit" className={ui.primary} disabled={busy}>
+                    Сохранить
+                </button>
             </div>
-            {split ? (
-                <div
-                    className={css.split}
-                    role="img"
-                    aria-label={`По долям: принято ${formatRubles(summary.paid)}, просрочено ${formatRubles(summary.overdue)}, осталось ${formatRubles(summary.outstanding)}`}
-                >
-                    {split.paid > 0 ? <span className={css.splitPaid} style={{ flexGrow: split.paid }} /> : null}
-                    {split.open > 0 ? <span className={css.splitOpen} style={{ flexGrow: split.open }} /> : null}
-                    {split.late > 0 ? <span className={css.splitLate} style={{ flexGrow: split.late }} /> : null}
-                </div>
-            ) : null}
-            {gap ? <p className={css.figures}>{gap}</p> : null}
-            {summary.overdue > 0 ? (
-                <p className={css.overdueLine}>Просрочено {formatRubles(summary.overdue)}</p>
-            ) : null}
-            {outside > 0 ? (
-                <p className={css.figures}>ещё {formatRubles(outside)} пришли не из списка</p>
-            ) : null}
-        </div>
-    );
-};
+        </form>
+    </section>
+);
 
 /**
  * Короткий список людей за просматриваемый месяц: имя, статус, остаток.
@@ -368,6 +386,7 @@ export const AdminRentPage: React.FC = () => {
     const [notice, setNotice] = useState<string | null>(null);
     const [amount, setAmount] = useState('');
     const [when, setWhen] = useState<'current' | 'next'>('next');
+    const [rateNote, setRateNote] = useState<string | null>(null);
     const [targetAmount, setTargetAmount] = useState('');
     const [targetWhen, setTargetWhen] = useState<'current' | 'next'>('next');
     const [candidateId, setCandidateId] = useState('');
@@ -442,6 +461,7 @@ export const AdminRentPage: React.FC = () => {
         }
         const amountRubles = parseRubles(amount);
         if (amountRubles == null) {
+            setRateNote(null);
             setError('Укажите сумму в целых рублях');
             return;
         }
@@ -453,14 +473,16 @@ export const AdminRentPage: React.FC = () => {
             'Не удалось сохранить сумму',
         ) as SetRentRateResult | null;
         if (!body) {
+            setRateNote(null);
             return;
         }
+        const saved = body.keptCharges > 0
+            ? 'Месяцы, где уже есть платёж или списание, остались при прежней сумме.'
+            : 'Сумма сохранена.';
         setLedger(body.ledger);
         setAmount('');
-        setSheet(null);
-        setNotice(body.keptCharges > 0
-            ? 'Месяцы, где уже есть платёж или списание, остались при прежней сумме.'
-            : 'Сумма сохранена.');
+        setRateNote(saved);
+        setNotice(saved);
     };
 
     const saveTarget = async () => {
@@ -724,12 +746,6 @@ export const AdminRentPage: React.FC = () => {
         <div className={css.page}>
             <AppHeader title="Аренда" backTo="/admin" backLabel="К разделам" />
             <div className={css.shell}>
-                <div className={css.intro}>
-                    <p className={ui.lead}>Деньги за аренду студии за выбранный месяц.</p>
-                    <p className={css.caption}>
-                        Часы репетиций на сумму не влияют. Оплата здесь только отмечается.
-                    </p>
-                </div>
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
                 {notice ? <p className={ui.lead}>{notice}</p> : null}
                 {loading && !ledger ? <p className={ui.lead}>Загрузка…</p> : null}
@@ -758,11 +774,13 @@ export const AdminRentPage: React.FC = () => {
                                 </button>
                             </div>
                             <GoalCard summary={summary} />
-                            <ShareFigures summary={summary} />
                             <ShareList
                                 contributors={ledger.contributors}
                                 viewedMonth={viewedMonth}
-                                onOpen={(userId) => setSheet({ kind: 'person', userId })}
+                                onOpen={(userId) => {
+                                    setRateNote(null);
+                                    setSheet({ kind: 'person', userId });
+                                }}
                             />
                             {ledger.contributors.length === 0 ? (
                                 <p className={ui.lead}>В списке пока никого. Доля никому не начисляется.</p>
@@ -795,26 +813,21 @@ export const AdminRentPage: React.FC = () => {
                                 <button
                                     type="button"
                                     className={css.tool}
-                                    onClick={() => setSheet({ kind: 'rate' })}
-                                >
-                                    <SplitIcon className={css.toolIcon} />
-                                    Доля каждого
-                                </button>
-                                <button
-                                    type="button"
-                                    className={css.tool}
                                     onClick={() => setSheet({ kind: 'target' })}
                                 >
                                     <TargetIcon className={css.toolIcon} />
-                                    Аренда студии целиком
+                                    Цель
                                 </button>
                                 <button
                                     type="button"
                                     className={css.tool}
-                                    onClick={() => setSheet({ kind: 'roster' })}
+                                    onClick={() => {
+                                        setRateNote(null);
+                                        setSheet({ kind: 'roster' });
+                                    }}
                                 >
                                     <PeopleIcon className={css.toolIcon} />
-                                    Кто делит долю
+                                    Добавить участника
                                 </button>
                                 <button
                                     type="button"
@@ -962,83 +975,6 @@ export const AdminRentPage: React.FC = () => {
                         </ModalPopup>
 
                         <ModalPopup
-                            isOpen={sheet?.kind === 'rate' && dialog == null}
-                            onClose={() => setSheet(null)}
-                            title="Доля каждого"
-                            titleId="rent-rate-title"
-                        >
-                        <section className={css.sheetSection} aria-label="Доля каждого">
-                            <p className={ui.lead}>
-                                Одинаковая сумма с каждого человека в списке.
-                                Начисления {formatRentMonthFrom(ledger.ledgerStart)}. Более ранние месяцы не создаются.
-                                Значение по умолчанию не подставляем.
-                            </p>
-                            {ledger.rate ? (
-                                <p className={css.totals}>
-                                    Сейчас {formatRubles(ledger.rate.amountRubles)} с человека, {formatRentMonthFrom(ledger.rate.effectiveMonth)}
-                                </p>
-                            ) : (
-                                <p className={ui.lead}>Сумма ещё не задана. Пока её нет, начислений нет.</p>
-                            )}
-                            {ledger.rates.length > 0 ? (
-                                <ul className={css.rates}>
-                                    {ledger.rates.map((rate) => (
-                                        <li key={rate.effectiveMonth}>
-                                            {formatRentMonthFrom(rate.effectiveMonth)} — {formatRubles(rate.amountRubles)}
-                                        </li>
-                                    ))}
-                                </ul>
-                            ) : null}
-                            <form
-                                className={ui.stack}
-                                onSubmit={(event) => {
-                                    event.preventDefault();
-                                    void saveRate();
-                                }}
-                            >
-                                <label className={ui.label}>
-                                    Новая сумма, ₽
-                                    <input
-                                        className={ui.field}
-                                        inputMode="numeric"
-                                        autoComplete="off"
-                                        value={amount}
-                                        onChange={(event) => setAmount(event.target.value)}
-                                        aria-label="Сумма в месяц, рубли"
-                                    />
-                                </label>
-                                {ledger.rate ? (
-                                    <fieldset className={css.choice}>
-                                        <label>
-                                            <input
-                                                type="radio"
-                                                name="rent-when"
-                                                checked={when === 'current'}
-                                                onChange={() => setWhen('current')}
-                                            />
-                                            С этого месяца
-                                        </label>
-                                        <label>
-                                            <input
-                                                type="radio"
-                                                name="rent-when"
-                                                checked={when === 'next'}
-                                                onChange={() => setWhen('next')}
-                                            />
-                                            Со следующего месяца
-                                        </label>
-                                    </fieldset>
-                                ) : null}
-                                <div className={ui.actions}>
-                                    <button type="submit" className={ui.primary} disabled={busy}>
-                                        Сохранить
-                                    </button>
-                                </div>
-                            </form>
-                        </section>
-                        </ModalPopup>
-
-                        <ModalPopup
                             isOpen={sheet?.kind === 'target' && dialog == null}
                             onClose={() => setSheet(null)}
                             title="Аренда студии целиком"
@@ -1116,19 +1052,33 @@ export const AdminRentPage: React.FC = () => {
 
                         <ModalPopup
                             isOpen={sheet?.kind === 'roster' && dialog == null}
-                            onClose={() => setSheet(null)}
-                            title="Кто делит долю"
+                            onClose={() => {
+                                setRateNote(null);
+                                setSheet(null);
+                            }}
+                            title="Добавить участника"
                             titleId="rent-roster-title"
                         >
-                        <section className={css.sheetSection} aria-label="Кто делит долю">
+                        <section className={css.sheetSection} aria-label="Добавить участника">
                             <p className={ui.lead}>
-                                Одинаковая сумма с каждого в этом списке.
-                                Остальные пользуются студией и долю не получают.
-                                Их перевод записывается в журнале платежей и начислением не становится.
-                                Новый человек получает текущий месяц, если его не списать.
+                                Человек попадёт в список. Текущий месяц откроется, если его не списать.
                             </p>
                             {!ledger.rate ? (
-                                <p className={ui.lead}>Сначала сохраните сумму.</p>
+                                <>
+                                    <p className={ui.lead}>Сначала сохраните сумму.</p>
+                                    <ShareForm
+                                        ledger={ledger}
+                                        amount={amount}
+                                        when={when}
+                                        busy={busy}
+                                        note={rateNote}
+                                        onAmount={setAmount}
+                                        onWhen={setWhen}
+                                        onSubmit={() => {
+                                            void saveRate();
+                                        }}
+                                    />
+                                </>
                             ) : (
                                 <form
                                     className={ui.stack}
@@ -1173,7 +1123,10 @@ export const AdminRentPage: React.FC = () => {
 
                         <ModalPopup
                             isOpen={sheet?.kind === 'person' && dialog == null}
-                            onClose={() => setSheet(null)}
+                            onClose={() => {
+                                setRateNote(null);
+                                setSheet(null);
+                            }}
                             title={sheet?.kind === 'person'
                                 ? ledger.contributors.find((person) => person.userId === sheet.userId)?.displayName
                                 : undefined}
@@ -1205,6 +1158,18 @@ export const AdminRentPage: React.FC = () => {
                                         </button>
                                     </div>
                                 ) : null}
+                                <ShareForm
+                                    ledger={ledger}
+                                    amount={amount}
+                                    when={when}
+                                    busy={busy}
+                                    note={rateNote}
+                                    onAmount={setAmount}
+                                    onWhen={setWhen}
+                                    onSubmit={() => {
+                                        void saveRate();
+                                    }}
+                                />
                                 {orderPersonMonths(person.months, viewedMonth).map((month) => (
                                     <div
                                         key={month.month}
