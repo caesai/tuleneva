@@ -1,10 +1,11 @@
 /**
  * @file Сводка броней за месяц. Только admin и super_admin.
- * Часы и сессии — компактные плитки, типы слота — цветные чипы расписания.
+ * Часы и сессии — компактные плитки со значками, типы слота — чипы и серая полоска.
  * Цифры не связаны с взносом и не говорят, пришёл ли человек.
  */
 import React, { useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
+import { ClockIcon, SessionsIcon } from '@/components/Icons/Icons.tsx';
 import { APIGetBookingStats, readBookingStatsError } from '@/api/bookings.api.ts';
 import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
 import { rehearsalTypeChipClass } from '@/theme/rehearsalChips.ts';
@@ -36,6 +37,33 @@ const typeChipClass = (type: string): string => {
         return `${ui.chip} ${ui.chipStatic} ${rehearsalTypeChipClass(slot)}`;
     }
     return `${ui.chip} ${ui.chipStatic} ${css.chipMuted}`;
+};
+
+/**
+ * Серая полоска часов по типам слота. Те же числа, что в чипах, без новой метрики.
+ * @param rows Типы, в которых есть часы
+ * @returns Полоска или null
+ */
+const TypeSplit: React.FC<{ rows: BookingTypeTotals[] }> = ({ rows }) => {
+    const tones = [css.splitInk, css.splitMid, css.splitSoft];
+    const parts = rows.filter((row) => row.hours > 0);
+    if (parts.length === 0) {
+        return null;
+    }
+    const label = parts
+        .map((row) => `${row.label} ${formatBookedHours(row.hours)}`)
+        .join(', ');
+    return (
+        <div className={css.split} role="img" aria-label={`Часы по типам: ${label}`}>
+            {parts.map((row, index) => (
+                <span
+                    key={row.type}
+                    className={tones[index % tones.length]}
+                    style={{ flexGrow: row.hours }}
+                />
+            ))}
+        </div>
+    );
 };
 
 /**
@@ -148,14 +176,17 @@ export const AdminBookingsPage: React.FC = () => {
                             </div>
                             <div className={css.stats}>
                                 <p className={css.stat}>
+                                    <ClockIcon className={css.statIcon} />
                                     <span className={css.statLabel}>Часы</span>
                                     <span className={css.statValue}>{formatBookedHours(stats.hours)}</span>
                                 </p>
                                 <p className={css.stat}>
+                                    <SessionsIcon className={css.statIcon} />
                                     <span className={css.statLabel}>Сессии</span>
                                     <span className={css.statValue}>{formatBookedSessions(stats.sessions)}</span>
                                 </p>
                             </div>
+                            <TypeSplit rows={stats.byType} />
                             <TypeChips rows={stats.byType} />
                         </section>
                         {stats.members.length === 0 ? (

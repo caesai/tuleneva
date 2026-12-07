@@ -174,14 +174,15 @@ const openApp = async (
 test('админ отмечает аренду, участник видит только себя', async ({ page }) => {
     await openApp(page, 'admin', false);
     await page.goto('/admin/rent');
-    await expect(page.getByRole('article', { name: 'Анна' })).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByRole('article', { name: 'Борис' })).toBeVisible();
-    await expect(page.getByRole('article', { name: 'Борис' }).getByText('Частично, просрочено')).toBeVisible();
     const totals = page.getByRole('region', { name: 'Итоги месяца' });
-    await expect(totals.getByText('цель ещё не задана')).toBeVisible();
+    await expect(totals.getByText('цель ещё не задана')).toBeVisible({ timeout: 20_000 });
     await expect(totals.getByText('Пришло 4 000 ₽')).toBeVisible();
+    await expect(page.getByRole('article', { name: 'Анна' })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Платежи/ }).click();
     const log = page.getByRole('region', { name: 'Платежи' });
     await expect(log.getByText(/Борис ·/)).toBeVisible();
+    await page.getByRole('button', { name: 'Закрыть' }).click();
+    await page.getByRole('button', { name: 'Отметить платёж' }).click();
     await page.getByLabel('Кто заплатил').selectOption('other');
     await page.getByLabel('Имя').fill('Пётр');
     await page.getByLabel('Сумма платежа, рубли').fill('3000');
@@ -196,7 +197,11 @@ test('админ отмечает аренду, участник видит то
         payerName: 'Пётр',
         note: 'перевод',
     });
+    await page.getByRole('button', { name: /^Анна/ }).click();
     await page.getByRole('article', { name: 'Анна' }).getByRole('button', { name: 'Оплачено' }).click();
+    await page.getByRole('button', { name: 'Закрыть' }).click();
+    await page.getByRole('button', { name: /^Борис/ }).click();
+    await expect(page.getByRole('article', { name: 'Борис' }).getByText('Частично, просрочено')).toBeVisible();
     await page.getByRole('article', { name: 'Борис' }).getByRole('button', { name: 'Частично' }).click();
     await page.getByLabel('Сколько приняли, ₽').fill('1000');
     await page.getByRole('button', { name: 'Записать', exact: true }).click();

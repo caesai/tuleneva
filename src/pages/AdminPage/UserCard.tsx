@@ -1,10 +1,10 @@
 /**
- * @file Строка пользователя в админке: имя и роль, действия в одном меню.
+ * @file Строка пользователя в админке: имя, значок роли, действия в одном меню.
  * Журнал смен ролей, пока он пуст, держит место двумя плашками.
  */
 import React from 'react';
 import { EmailAuthForm } from '@/components/EmailAuthForm/EmailAuthForm.tsx';
-import { MoreIcon } from '@/components/Icons/Icons.tsx';
+import { MoreIcon, ShieldIcon, UserIcon } from '@/components/Icons/Icons.tsx';
 import { SafeAvatar } from '@/components/SafeAvatar/SafeAvatar.tsx';
 import { Bone } from '@/components/Skeleton/Bone.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
@@ -102,7 +102,12 @@ export const UserCard: React.FC<UserCardProps> = ({
             <div className={css.userIdentity}>
                 <div className={css.userTitleRow}>
                     <p className={css.userName}>{name}</p>
-                    <span className={css.rolePill}>{ROLE_LABELS[person.role]}</span>
+                    <span className={css.rolePill}>
+                        {person.role === 'admin' || person.role === 'super_admin'
+                            ? <ShieldIcon className={css.roleIcon} />
+                            : <UserIcon className={css.roleIcon} />}
+                        {ROLE_LABELS[person.role]}
+                    </span>
                 </div>
                 <p className={css.userHandle}>
                     {person.username ? `@${person.username}` : 'без username'}

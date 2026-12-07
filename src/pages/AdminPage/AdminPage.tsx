@@ -20,6 +20,7 @@ import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import css from './AdminPage.module.css';
 import { useAuth } from '@/hooks/useAuth.ts';
+import { LinkIcon, PlusIcon } from '@/components/Icons/Icons.tsx';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import ui from '@/theme/ui.module.css';
 import {
@@ -455,13 +456,17 @@ export const AdminPage: React.FC = () => {
                     onClick={openInviteOptions}
                     disabled={inviteLoading}
                 >
+                    <PlusIcon className={css.inviteIcon} />
                     {inviteLoading ? 'Генерация...' : 'Пригласить пользователя'}
                 </button>
                 {(inviteLive.length > 0 || inviteHistory.length > 0) && (
                     <div className={css.inviteHistory}>
                         {inviteLive.length > 0 && (
                             <>
-                                <p className={css.inviteHistoryTitle}>Живые ссылки</p>
+                                <p className={css.inviteHistoryTitle}>
+                                    <LinkIcon className={css.historyIcon} />
+                                    Живые ссылки
+                                </p>
                                 <ul className={css.inviteHistoryList}>
                                     {inviteLive.map((item) => (
                                         <li key={item.code}>

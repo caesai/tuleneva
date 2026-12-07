@@ -1,10 +1,20 @@
 /**
  * @file Движение денег за аренду студии.
- * Сверху одна карточка цели и тихий ряд «По долям», не три равные плитки.
- * Журнал платежей и форма «Отметить платёж» разделены. Онлайн-оплаты нет.
+ * На странице цель, тихий ряд «По долям» и короткий список людей.
+ * Журнал, отметка платежа, настройки и карточка человека открываются окном.
+ * Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
+import {
+    ChevronRightIcon,
+    ListIcon,
+    PeopleIcon,
+    PlusIcon,
+    SplitIcon,
+    TargetIcon,
+    TrashIcon,
+} from '@/components/Icons/Icons.tsx';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import { APIGetUsers } from '@/api/user.api.ts';
 import {
@@ -47,7 +57,17 @@ import {
     type SetRentRateResult,
 } from '../../../shared/rentLedger.ts';
 
-/** Диалог поверх журнала. */
+/** Окно с журналом, формой или карточкой человека. Подтверждения живут отдельно. */
+type RentSheet =
+    | { kind: 'payments' }
+    | { kind: 'mark' }
+    | { kind: 'rate' }
+    | { kind: 'target' }
+    | { kind: 'roster' }
+    | { kind: 'person'; userId: string }
+    | null;
+
+/** Диалог подтверждения поверх страницы или карточки человека. */
 type RentDialog =
     | { kind: 'partial'; userId: string; month: string; outstanding: number; name: string }
     | { kind: 'waive'; userId: string; month: string; name: string; title: string }
@@ -195,10 +215,15 @@ const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
         : `Пришло ${formatRubles(summary.income)} из ${formatRubles(target)}`;
     return (
         <div className={css.goal}>
-            <p className={css.goalCaption}>
-                {target == null ? 'цель ещё не задана' : `цель ${formatRubles(target)}`}
-            </p>
-            <p className={css.goalMain}>{arrived}</p>
+            <div className={css.goalHead}>
+                <TargetIcon className={css.figureIcon} />
+                <div className={css.goalCopy}>
+                    <p className={css.goalCaption}>
+                        {target == null ? 'цель ещё не задана' : `цель ${formatRubles(target)}`}
+                    </p>
+                    <p className={css.goalMain}>{arrived}</p>
+                </div>
+            </div>
             {percent != null && target != null ? (
                 <div
                     className={css.track}
@@ -220,9 +245,27 @@ const GoalCard: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) => {
 };
 
 /**
+ * Части полоски «По долям» от начисленного: принято, ещё не просрочено, просрочено.
+ * Списание и прочий разрыв остаются фоном дорожки.
+ * @param summary Итоги месяца
+ * @returns Доли для flex-grow или null, если начислений нет
+ */
+const shareSplitParts = (summary: RentCurrentSummary): { paid: number; open: number; late: number } | null => {
+    const billed = summary.billed;
+    if (billed <= 0) {
+        return null;
+    }
+    const paid = Math.max(0, Math.min(summary.paid, billed));
+    const late = Math.max(0, Math.min(summary.overdue, billed - paid));
+    const open = Math.max(0, Math.min(Math.max(0, summary.outstanding - summary.overdue), billed - paid - late));
+    return { paid, open, late };
+};
+
+/**
  * Тихие итоги долей. Это не вторая «сколько ещё до цели».
  * Строка разрыва есть, только когда начисления не совпали с целью.
  * «Не из списка» — только когда приход и принятое различаются.
+ * Полоска серая: принято, остаток, просрочка.
  * @param props.summary Итоги выбранного месяца
  * @returns Блок «По долям»
  */
@@ -231,14 +274,29 @@ const ShareFigures: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) =>
         ? ''
         : formatRentTargetGap('billed', summary.billedGap);
     const outside = summary.income - summary.paid;
+    const split = shareSplitParts(summary);
     return (
         <div className={css.shares}>
-            <p className={css.sharesLabel}>По долям</p>
+            <p className={css.sharesLabel}>
+                <SplitIcon className={css.figureIcon} />
+                По долям
+            </p>
             <div className={css.quiet}>
                 <p className={css.figures}>Начислено {formatRubles(summary.billed)}</p>
                 <p className={css.figures}>Принято {formatRubles(summary.paid)}</p>
                 <p className={css.figures}>Осталось по долям {formatRubles(summary.outstanding)}</p>
             </div>
+            {split ? (
+                <div
+                    className={css.split}
+                    role="img"
+                    aria-label={`По долям: принято ${formatRubles(summary.paid)}, просрочено ${formatRubles(summary.overdue)}, осталось ${formatRubles(summary.outstanding)}`}
+                >
+                    {split.paid > 0 ? <span className={css.splitPaid} style={{ flexGrow: split.paid }} /> : null}
+                    {split.open > 0 ? <span className={css.splitOpen} style={{ flexGrow: split.open }} /> : null}
+                    {split.late > 0 ? <span className={css.splitLate} style={{ flexGrow: split.late }} /> : null}
+                </div>
+            ) : null}
             {gap ? <p className={css.figures}>{gap}</p> : null}
             {summary.overdue > 0 ? (
                 <p className={css.overdueLine}>Просрочено {formatRubles(summary.overdue)}</p>
@@ -252,15 +310,17 @@ const ShareFigures: React.FC<{ summary: RentCurrentSummary }> = ({ summary }) =>
 
 /**
  * Короткий список людей за просматриваемый месяц: имя, статус, остаток.
- * Кнопки оплаты остаются на карточках ниже.
+ * Нажатие открывает историю и действия, на странице их нет.
  * @param props.contributors Участники журнала
  * @param props.viewedMonth Ключ на экране
+ * @param props.onOpen Открыть карточку человека
  * @returns Список или null, если делить долю некому
  */
 const ShareList: React.FC<{
     contributors: readonly RentContributorView[];
     viewedMonth: string;
-}> = ({ contributors, viewedMonth }) => {
+    onOpen: (userId: string) => void;
+}> = ({ contributors, viewedMonth, onOpen }) => {
     if (contributors.length === 0) {
         return null;
     }
@@ -273,12 +333,21 @@ const ShareList: React.FC<{
             ) : (
                 <ul className={css.shareRows} aria-labelledby="rent-share-people">
                     {rows.map((row) => (
-                        <li key={row.userId} className={css.shareRow}>
-                            <span className={css.shareName}>{row.name}</span>
-                            <span className={statusChipClass(row.month)}>
-                                {rentStatusText(row.month.status, row.month.overdue)}
-                            </span>
-                            <span className={css.shareRest}>{formatRubles(row.month.outstanding)}</span>
+                        <li key={row.userId}>
+                            <button
+                                type="button"
+                                className={css.shareRow}
+                                aria-haspopup="dialog"
+                                aria-label={`${row.name}, ${rentStatusText(row.month.status, row.month.overdue)}, ${formatRubles(row.month.outstanding)}`}
+                                onClick={() => onOpen(row.userId)}
+                            >
+                                <span className={css.shareName}>{row.name}</span>
+                                <span className={statusChipClass(row.month)}>
+                                    {rentStatusText(row.month.status, row.month.overdue)}
+                                </span>
+                                <span className={css.shareRest}>{formatRubles(row.month.outstanding)}</span>
+                                <ChevronRightIcon className={css.chevron} />
+                            </button>
                         </li>
                     ))}
                 </ul>
@@ -305,6 +374,7 @@ export const AdminRentPage: React.FC = () => {
     const [waiveOnAdd, setWaiveOnAdd] = useState(false);
     const [busy, setBusy] = useState(false);
     const [dialog, setDialog] = useState<RentDialog>(null);
+    const [sheet, setSheet] = useState<RentSheet>(null);
     const [partialAmount, setPartialAmount] = useState('');
     const [monthCursor, setMonthCursor] = useState<string | null>(null);
     const [payerChoice, setPayerChoice] = useState('');
@@ -387,6 +457,7 @@ export const AdminRentPage: React.FC = () => {
         }
         setLedger(body.ledger);
         setAmount('');
+        setSheet(null);
         setNotice(body.keptCharges > 0
             ? 'Месяцы, где уже есть платёж или списание, остались при прежней сумме.'
             : 'Сумма сохранена.');
@@ -413,6 +484,7 @@ export const AdminRentPage: React.FC = () => {
         }
         setLedger(body);
         setTargetAmount('');
+        setSheet(null);
         setNotice('Цель аренды студии сохранена.');
     };
 
@@ -431,6 +503,7 @@ export const AdminRentPage: React.FC = () => {
         setLedger(body);
         setCandidateId('');
         setWaiveOnAdd(false);
+        setSheet(null);
         setNotice(waive
             ? 'Человек добавлен, текущий месяц списан.'
             : 'Человек добавлен. Текущий месяц включён.');
@@ -502,6 +575,7 @@ export const AdminRentPage: React.FC = () => {
         }
         setLedger(body);
         setDialog(null);
+        setSheet(null);
         setNotice(eraseHistory
             ? 'Человек убран из списка, его начисления и платежи удалены.'
             : 'Новые месяцы этому человеку не откроются. Уже открытый месяц на месте.');
@@ -569,6 +643,7 @@ export const AdminRentPage: React.FC = () => {
         setPaymentAmount('');
         setPaymentDate('');
         setPaymentNote('');
+        setSheet(null);
         setNotice('Платёж записан.');
     };
 
@@ -684,11 +759,82 @@ export const AdminRentPage: React.FC = () => {
                             </div>
                             <GoalCard summary={summary} />
                             <ShareFigures summary={summary} />
-                            <ShareList contributors={ledger.contributors} viewedMonth={viewedMonth} />
+                            <ShareList
+                                contributors={ledger.contributors}
+                                viewedMonth={viewedMonth}
+                                onOpen={(userId) => setSheet({ kind: 'person', userId })}
+                            />
+                            {ledger.contributors.length === 0 ? (
+                                <p className={ui.lead}>В списке пока никого. Доля никому не начисляется.</p>
+                            ) : null}
                         </section>
 
-                        <section className={css.card} aria-label="Платежи">
-                            <h2>Платежи</h2>
+                        <div className={css.toolGroups}>
+                            <div className={css.tools}>
+                                <button
+                                    type="button"
+                                    className={css.tool}
+                                    onClick={() => setSheet({ kind: 'payments' })}
+                                >
+                                    <ListIcon className={css.toolIcon} />
+                                    Платежи
+                                    {monthPayments.length > 0 ? (
+                                        <span className={css.toolCount}>{monthPayments.length}</span>
+                                    ) : null}
+                                </button>
+                                <button
+                                    type="button"
+                                    className={css.tool}
+                                    onClick={() => setSheet({ kind: 'mark' })}
+                                >
+                                    <PlusIcon className={css.toolIcon} />
+                                    Отметить платёж
+                                </button>
+                            </div>
+                            <div className={css.tools}>
+                                <button
+                                    type="button"
+                                    className={css.tool}
+                                    onClick={() => setSheet({ kind: 'rate' })}
+                                >
+                                    <SplitIcon className={css.toolIcon} />
+                                    Доля каждого
+                                </button>
+                                <button
+                                    type="button"
+                                    className={css.tool}
+                                    onClick={() => setSheet({ kind: 'target' })}
+                                >
+                                    <TargetIcon className={css.toolIcon} />
+                                    Аренда студии целиком
+                                </button>
+                                <button
+                                    type="button"
+                                    className={css.tool}
+                                    onClick={() => setSheet({ kind: 'roster' })}
+                                >
+                                    <PeopleIcon className={css.toolIcon} />
+                                    Кто делит долю
+                                </button>
+                                <button
+                                    type="button"
+                                    className={`${css.tool} ${css.toolDanger}`}
+                                    disabled={busy}
+                                    onClick={() => setDialog({ kind: 'reset' })}
+                                >
+                                    <TrashIcon className={css.toolIcon} />
+                                    Очистить журнал
+                                </button>
+                            </div>
+                        </div>
+
+                        <ModalPopup
+                            isOpen={sheet?.kind === 'payments' && dialog == null}
+                            onClose={() => setSheet(null)}
+                            title="Платежи"
+                            titleId="rent-payments-title"
+                        >
+                        <section className={css.sheetSection} aria-label="Платежи">
                             <p className={ui.lead}>
                                 За {formatRentMonthTitle(viewedMonth).toLowerCase()}.
                                 Если доля за этот месяц ещё открыта, платёж закроет её.
@@ -727,9 +873,15 @@ export const AdminRentPage: React.FC = () => {
                                 </ul>
                             )}
                         </section>
+                        </ModalPopup>
 
-                        <section className={css.card} aria-label="Отметить платёж">
-                            <h2>Отметить платёж</h2>
+                        <ModalPopup
+                            isOpen={sheet?.kind === 'mark' && dialog == null}
+                            onClose={() => setSheet(null)}
+                            title="Отметить платёж"
+                            titleId="rent-mark-title"
+                        >
+                        <section className={css.sheetSection} aria-label="Отметить платёж">
                             <form
                                 className={ui.stack}
                                 onSubmit={(event) => {
@@ -807,9 +959,15 @@ export const AdminRentPage: React.FC = () => {
                                 </div>
                             </form>
                         </section>
+                        </ModalPopup>
 
-                        <section className={css.card}>
-                            <h2>Доля каждого</h2>
+                        <ModalPopup
+                            isOpen={sheet?.kind === 'rate' && dialog == null}
+                            onClose={() => setSheet(null)}
+                            title="Доля каждого"
+                            titleId="rent-rate-title"
+                        >
+                        <section className={css.sheetSection} aria-label="Доля каждого">
                             <p className={ui.lead}>
                                 Одинаковая сумма с каждого человека в списке.
                                 Начисления {formatRentMonthFrom(ledger.ledgerStart)}. Более ранние месяцы не создаются.
@@ -878,9 +1036,15 @@ export const AdminRentPage: React.FC = () => {
                                 </div>
                             </form>
                         </section>
+                        </ModalPopup>
 
-                        <section className={css.card} aria-label="Аренда студии целиком">
-                            <h2>Аренда студии целиком</h2>
+                        <ModalPopup
+                            isOpen={sheet?.kind === 'target' && dialog == null}
+                            onClose={() => setSheet(null)}
+                            title="Аренда студии целиком"
+                            titleId="rent-target-title"
+                        >
+                        <section className={css.sheetSection} aria-label="Аренда студии целиком">
                             <p className={ui.lead}>
                                 Сумма, которую взносы должны закрыть. Она может отличаться от доли каждого.
                                 Значение по умолчанию не подставляем. Прошлый месяц хранит свою цель.
@@ -948,13 +1112,19 @@ export const AdminRentPage: React.FC = () => {
                                 </div>
                             </form>
                         </section>
+                        </ModalPopup>
 
-                        <section className={css.card} aria-label="Кто делит долю">
-                            <h2>Кто делит долю</h2>
+                        <ModalPopup
+                            isOpen={sheet?.kind === 'roster' && dialog == null}
+                            onClose={() => setSheet(null)}
+                            title="Кто делит долю"
+                            titleId="rent-roster-title"
+                        >
+                        <section className={css.sheetSection} aria-label="Кто делит долю">
                             <p className={ui.lead}>
                                 Одинаковая сумма с каждого в этом списке.
                                 Остальные пользуются студией и долю не получают.
-                                Их перевод записывается в платежах выше и начислением не становится.
+                                Их перевод записывается в журнале платежей и начислением не становится.
                                 Новый человек получает текущий месяц, если его не списать.
                             </p>
                             {!ledger.rate ? (
@@ -999,16 +1169,20 @@ export const AdminRentPage: React.FC = () => {
                                 </form>
                             )}
                         </section>
+                        </ModalPopup>
 
-                        {ledger.contributors.length === 0 ? (
-                            <p className={ui.lead}>В списке пока никого. Доля никому не начисляется.</p>
-                        ) : (
-                            <div className={css.roster}>
-                            {ledger.contributors.map((person) => (
-                            <article key={person.userId} className={css.person} aria-label={person.displayName}>
+                        <ModalPopup
+                            isOpen={sheet?.kind === 'person' && dialog == null}
+                            onClose={() => setSheet(null)}
+                            title={sheet?.kind === 'person'
+                                ? ledger.contributors.find((person) => person.userId === sheet.userId)?.displayName
+                                : undefined}
+                            titleId="rent-person-title"
+                        >
+                        {sheet?.kind === 'person' ? ledger.contributors.filter((person) => person.userId === sheet.userId).map((person) => (
+                            <article key={person.userId} className={`${css.person} ${css.personInSheet}`} aria-label={person.displayName}>
                                 <div className={css.personHead}>
                                     <div>
-                                        <h3>{person.displayName}</h3>
                                         {person.username ? <p className={css.handle}>@{person.username}</p> : null}
                                         {!person.active ? <p className={css.handle}>Больше не платит</p> : null}
                                         {person.deleted ? <p className={css.handle}>Пользователь удалён</p> : null}
@@ -1143,28 +1317,8 @@ export const AdminRentPage: React.FC = () => {
                                     </div>
                                 ))}
                             </article>
-                            ))}
-                            </div>
-                        )}
-
-                        <section className={css.card} aria-label="Очистить журнал">
-                            <h2>Очистить журнал</h2>
-                            <p className={ui.lead}>
-                                Удаляет начисления, все платежи — и от тех, кого нет в списке, —
-                                списания и список платящих.
-                                Доля каждого и цель аренды студии остаются.
-                            </p>
-                            <div className={ui.actions}>
-                                <button
-                                    type="button"
-                                    className={ui.danger}
-                                    disabled={busy}
-                                    onClick={() => setDialog({ kind: 'reset' })}
-                                >
-                                    Очистить журнал
-                                </button>
-                            </div>
-                        </section>
+                        )) : null}
+                        </ModalPopup>
                     </>
                 ) : null}
             </div>
@@ -1309,7 +1463,8 @@ export const AdminRentPage: React.FC = () => {
                 {dialog?.kind === 'reset' ? (
                     <div className={ui.stack}>
                         <p className={ui.lead}>
-                            Начисления, все платежи, списания и список платящих будут удалены.
+                            Начисления, все платежи — и от тех, кого нет в списке, —
+                            списания и список платящих будут удалены.
                             Доля каждого и цель аренды студии останутся. Вернуть удалённое нельзя.
                         </p>
                         <div className={ui.actions}>

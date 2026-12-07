@@ -20,10 +20,17 @@
     max-height: min(92dvh, 100%);
     box-sizing: border-box;
     overflow: auto;
-    padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: 0 16px calc(16px + env(safe-area-inset-bottom, 0px));
     border-radius: 16px 16px 0 0;
     background: #fff;
     color: #111;
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
 }
 
 .head {
@@ -32,6 +39,12 @@
     justify-content: space-between;
     gap: 8px;
     min-height: 44px;
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    margin: 0 -16px;
+    padding: 8px 16px 0;
+    background: #fff;
 }
 
 .title {
@@ -71,6 +84,6 @@
     .sheet {
         width: min(420px, 100%);
         border-radius: 16px;
-        padding: 8px 16px 16px;
+        padding: 0 16px 16px;
     }
 }

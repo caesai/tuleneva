@@ -109,6 +109,10 @@
 }
 
 .inviteButton {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     min-height: 44px;
     padding: 0 20px;
     background: #111;
@@ -120,6 +124,13 @@
     font-size: 15px;
     font-weight: 650;
     width: 100%;
+}
+
+.inviteIcon {
+    width: 22px;
+    height: 22px;
+    display: block;
+    flex-shrink: 0;
 }
 
 .inviteButton:disabled {
@@ -136,10 +147,20 @@
 }
 
 .inviteHistoryTitle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     margin: 0 0 6px;
-    font-weight: 600;
-    font-size: 12px;
-    color: var(--tg-theme-hint-color, #666);
+    font-weight: 650;
+    font-size: 13px;
+    color: #767676;
+}
+
+.historyIcon {
+    width: 16px;
+    height: 16px;
+    display: block;
+    flex-shrink: 0;
 }
 
 .inviteHistoryList {
@@ -310,6 +331,9 @@
 }
 
 .rolePill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
     flex-shrink: 0;
     padding: 2px 8px;
     border-radius: 999px;
@@ -317,6 +341,13 @@
     color: #555;
     font-size: 12px;
     font-weight: 650;
+}
+
+.roleIcon {
+    width: 14px;
+    height: 14px;
+    display: block;
+    flex-shrink: 0;
 }
 
 .confirmActions {
