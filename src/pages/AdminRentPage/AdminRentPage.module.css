@@ -1,5 +1,7 @@
 /**
- * @file Журнал аренды в админке. Те же поля и кнопки, что у списка пользователей.
+ * @file Журнал аренды в админке.
+ * Плитки месяца крупнее журнала платежей, список долей тише обоих.
+ * Те же поля и кнопки, что у списка пользователей.
  */
 .page {
     background: #fff;
@@ -26,8 +28,7 @@
     gap: 12px;
 }
 
-.card h2,
-.person h3 {
+.card h2 {
     margin: 0;
     font-size: 16px;
     font-weight: 650;
@@ -57,13 +58,89 @@
     font-size: 15px;
 }
 
-.person {
+.summary {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.stats {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 8px;
+}
+
+.stat {
+    margin: 0;
+    min-width: 0;
     border: 1px solid #e6e6e6;
     border-radius: 16px;
     padding: 16px;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 4px;
+    background: #fff;
+}
+
+.statLabel {
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.3;
+    color: #767676;
+}
+
+@media (min-width: 640px) {
+    .stats {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .statLabel {
+        min-height: 2.6em;
+    }
+}
+
+.statValue {
+    font-size: 28px;
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    color: #111;
+    overflow-wrap: anywhere;
+}
+
+.statValuePhrase {
+    font-size: 22px;
+    letter-spacing: 0;
+    line-height: 1.3;
+}
+
+.quiet {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+}
+
+.roster {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.person {
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    background: #f6f6f6;
+}
+
+.person h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
 }
 
 .personHead {
@@ -84,7 +161,7 @@
     flex-direction: column;
     gap: 6px;
     padding-top: 8px;
-    border-top: 1px solid #f0f0f0;
+    border-top: 1px solid #e6e6e6;
 }
 
 .monthHead {
@@ -117,13 +194,6 @@
     text-transform: capitalize;
 }
 
-.hero {
-    margin: 0;
-    font-size: 22px;
-    font-weight: 650;
-    line-height: 1.35;
-}
-
 .logMeta {
     margin: 2px 0 0;
     color: #767676;
@@ -133,7 +203,8 @@
 
 .figures {
     margin: 0;
-    font-size: 14px;
+    color: #767676;
+    font-size: 13px;
     line-height: 1.4;
 }
 
@@ -176,14 +247,25 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 0;
 }
 
 .payment {
     display: flex;
     justify-content: space-between;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 4px 12px;
     align-items: center;
+    padding: 8px 0;
+    border-top: 1px solid #f0f0f0;
     font-size: 14px;
+}
+
+.payments > .payment:first-child {
+    border-top: 0;
+    padding-top: 0;
+}
+
+.person .payment {
+    border-top-color: #e6e6e6;
 }

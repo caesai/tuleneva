@@ -1,5 +1,6 @@
 /**
- * @file Сводка броней. Те же поля, что у журнала аренды, без новых цветов.
+ * @file Сводка броней. Плитки месяца и тихий список людей.
+ * Те же поля, что у журнала аренды: #111, #767676, рамка #e6e6e6, радиус 16px, без тени.
  */
 .page {
     background: #fff;
@@ -17,21 +18,10 @@
     gap: 16px;
 }
 
-.card,
-.person {
-    border: 1px solid #e6e6e6;
-    border-radius: 16px;
-    padding: 16px;
+.summary {
     display: flex;
     flex-direction: column;
-    gap: 8px;
-}
-
-.card h2,
-.person h3 {
-    margin: 0;
-    font-size: 16px;
-    font-weight: 650;
+    gap: 12px;
 }
 
 .monthNav {
@@ -50,18 +40,80 @@
     text-transform: capitalize;
 }
 
-.hero {
+.stats {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.stat {
     margin: 0;
-    font-size: 22px;
+    min-width: 0;
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: #fff;
+}
+
+.statLabel {
+    font-size: 13px;
     font-weight: 650;
     line-height: 1.3;
+    color: #767676;
+}
+
+.statValue {
+    font-size: 28px;
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    color: #111;
+    overflow-wrap: anywhere;
+}
+
+.typeRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+}
+
+.typeRow span {
+    max-width: 100%;
+    white-space: normal;
+}
+
+.chipMuted {
+    color: #767676;
+    border-color: #e6e6e6;
+    background: #f6f6f6;
+}
+
+.person {
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    background: #f6f6f6;
+}
+
+.person h3 {
+    margin: 0;
+    font-size: 15px;
+    font-weight: 650;
 }
 
 .figures,
 .handle {
     margin: 0;
     color: #767676;
-    font-size: 14px;
+    font-size: 13px;
     line-height: 1.4;
 }
 
@@ -71,5 +123,5 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 12px;
+    gap: 8px;
 }
