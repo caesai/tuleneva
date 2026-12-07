@@ -88,16 +88,22 @@ describe('AdminBookingsPage', () => {
 
         const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
         expect(within(totals).getByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
+        expect(within(totals).getByText('Часы')).toBeInTheDocument();
         expect(within(totals).getByText('4 часа')).toBeInTheDocument();
+        expect(within(totals).getByText('Сессии')).toBeInTheDocument();
         expect(within(totals).getByText('3 сессии')).toBeInTheDocument();
-        expect(within(totals).getByText(
-            'Репетиция: 2 часа · 1 сессия, Запись: 1 час · 1 сессия, Съемка: 1 час · 1 сессия',
-        )).toBeInTheDocument();
+        expect(within(totals).getByText('Репетиция: 2 часа · 1 сессия').className).toContain('chipRehearsal');
+        expect(within(totals).getByText('Запись: 1 час · 1 сессия').className).toContain('chipRecording');
+        expect(within(totals).getByText('Съемка: 1 час · 1 сессия').className).toContain('chipShooting');
+        expect(screen.queryByText(/Репетиция: 2 часа · 1 сессия, Запись/)).not.toBeInTheDocument();
 
         const anna = screen.getByRole('listitem', { name: 'Анна Смирнова' });
         expect(within(anna).getByText('3 часа · 2 сессии')).toBeInTheDocument();
         expect(within(anna).getByText('@anna')).toBeInTheDocument();
-        expect(screen.getByRole('listitem', { name: 'Борис' })).toBeInTheDocument();
+        expect(within(anna).getByText('Репетиция: 2 часа · 1 сессия')).toBeInTheDocument();
+        expect(within(anna).getByText('Запись: 1 час · 1 сессия')).toBeInTheDocument();
+        const boris = screen.getByRole('listitem', { name: 'Борис' });
+        expect(within(boris).getByText('Съемка: 1 час · 1 сессия')).toBeInTheDocument();
         expect(screen.queryByText(/посещаем/i)).not.toBeInTheDocument();
         expect(APIGetBookingStats).toHaveBeenCalledWith(null);
 

@@ -1,7 +1,8 @@
 /**
  * @file Движение денег за аренду студии.
- * Сверху — цель месяца, все приходы и сколько ещё нужно.
- * Ниже — кто делит долю. Онлайн-оплаты нет.
+ * Сверху — три плитки месяца: цель, что пришло и сколько ещё нужно.
+ * Начислено, принято и остаток тише плиток. Журнал платежей плотнее.
+ * Список долей ещё тише. Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -105,6 +106,39 @@ const statusChipClass = (month: RentMonthView): string => {
         return `${ui.chip} ${ui.chipStatic} ${ui.chipRecording}`;
     }
     return `${ui.chip} ${ui.chipStatic} ${ui.chipRehearsal}`;
+};
+
+/**
+ * Плитка «сколько ещё нужно до цели».
+ * Слова те же, что у formatRentStillNeeded: сумма крупнее подписи.
+ * Ноль показывает «Цель закрыта» без отдельной цифры.
+ * @param stillNeeded Положительное — не хватает, отрицательное — пришло больше, ноль — цель закрыта
+ * @returns Плитка итога
+ */
+const StillNeededTile: React.FC<{ stillNeeded: number }> = ({ stillNeeded }) => {
+    const phrase = formatRentStillNeeded(stillNeeded);
+    if (stillNeeded === 0) {
+        return (
+            <p className={css.stat}>
+                <span className={`${css.statValue} ${css.statValuePhrase}`}>{phrase}</span>
+            </p>
+        );
+    }
+    const amount = formatRubles(Math.abs(stillNeeded));
+    const label = phrase.endsWith(amount) ? phrase.slice(0, -amount.length).trim() : '';
+    if (!label) {
+        return (
+            <p className={css.stat}>
+                <span className={css.statValue}>{phrase}</span>
+            </p>
+        );
+    }
+    return (
+        <p className={css.stat}>
+            <span className={css.statLabel}>{`${label} `}</span>
+            <span className={css.statValue}>{amount}</span>
+        </p>
+    );
 };
 
 /**
@@ -480,7 +514,7 @@ export const AdminRentPage: React.FC = () => {
                 {loading && !ledger ? <p className={ui.lead}>Загрузка…</p> : null}
                 {ledger && summary ? (
                     <>
-                        <section className={css.card} aria-label="Итоги месяца">
+                        <section className={css.summary} aria-label="Итоги месяца">
                             <div className={css.monthNav}>
                                 <button
                                     type="button"
@@ -502,18 +536,28 @@ export const AdminRentPage: React.FC = () => {
                                     ›
                                 </button>
                             </div>
-                            {summary.targetRubles == null ? (
-                                <p className={css.hero}>Аренда студии целиком ещё не задана</p>
-                            ) : (
-                                <p className={css.hero}>Аренда студии целиком {formatRubles(summary.targetRubles)}</p>
-                            )}
-                            <p className={css.hero}>Пришло {formatRubles(summary.income)}</p>
-                            {summary.stillNeeded != null ? (
-                                <p className={css.hero}>{formatRentStillNeeded(summary.stillNeeded)}</p>
-                            ) : null}
-                            <p className={css.figures}>Начислено {formatRubles(summary.billed)}</p>
-                            <p className={css.figures}>Принято {formatRubles(summary.paid)}</p>
-                            <p className={css.figures}>Осталось {formatRubles(summary.outstanding)}</p>
+                            <div className={css.stats}>
+                                <p className={css.stat}>
+                                    <span className={css.statLabel}>Аренда студии целиком </span>
+                                    {summary.targetRubles == null ? (
+                                        <span className={`${css.statValue} ${css.statValuePhrase}`}>ещё не задана</span>
+                                    ) : (
+                                        <span className={css.statValue}>{formatRubles(summary.targetRubles)}</span>
+                                    )}
+                                </p>
+                                <p className={css.stat}>
+                                    <span className={css.statLabel}>Пришло </span>
+                                    <span className={css.statValue}>{formatRubles(summary.income)}</span>
+                                </p>
+                                {summary.stillNeeded != null ? (
+                                    <StillNeededTile stillNeeded={summary.stillNeeded} />
+                                ) : null}
+                            </div>
+                            <div className={css.quiet}>
+                                <p className={css.figures}>Начислено {formatRubles(summary.billed)}</p>
+                                <p className={css.figures}>Принято {formatRubles(summary.paid)}</p>
+                                <p className={css.figures}>Осталось {formatRubles(summary.outstanding)}</p>
+                            </div>
                             {summary.overdue > 0 ? (
                                 <p className={css.due}>Из них просрочено {formatRubles(summary.overdue)}</p>
                             ) : null}
@@ -828,7 +872,9 @@ export const AdminRentPage: React.FC = () => {
 
                         {ledger.contributors.length === 0 ? (
                             <p className={ui.lead}>В списке пока никого. Доля никому не начисляется.</p>
-                        ) : ledger.contributors.map((person) => (
+                        ) : (
+                            <div className={css.roster}>
+                            {ledger.contributors.map((person) => (
                             <article key={person.userId} className={css.person} aria-label={person.displayName}>
                                 <div className={css.personHead}>
                                     <div>
@@ -964,7 +1010,9 @@ export const AdminRentPage: React.FC = () => {
                                     </div>
                                 ))}
                             </article>
-                        ))}
+                            ))}
+                            </div>
+                        )}
 
                         <section className={css.card} aria-label="Очистить журнал">
                             <h2>Очистить журнал</h2>

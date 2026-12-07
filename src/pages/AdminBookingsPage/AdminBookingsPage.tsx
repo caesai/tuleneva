@@ -1,11 +1,14 @@
 /**
  * @file Сводка броней за месяц. Только admin и super_admin.
+ * Часы и сессии — компактные плитки, типы слота — цветные чипы расписания.
  * Цифры не связаны с взносом и не говорят, пришёл ли человек.
  */
 import React, { useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { APIGetBookingStats, readBookingStatsError } from '@/api/bookings.api.ts';
 import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
+import { rehearsalTypeChipClass } from '@/theme/rehearsalChips.ts';
+import type { TRehearsalType } from '@/types/timetable.types.ts';
 import ui from '@/theme/ui.module.css';
 import css from './AdminBookingsPage.module.css';
 import {
@@ -18,15 +21,43 @@ import {
 } from '../../../shared/bookingStats.ts';
 
 /**
- * Короткая строка разбивки по типам слота.
- * @param rows Типы, в которых есть часы
- * @returns Подписи через запятую
+ * Цвет чипа как у слота в расписании. Незнакомый тип остаётся серым.
+ * @param type Значение из слота
+ * @returns Классы чипа
  */
-const formatTypeLine = (rows: BookingTypeTotals[]): string => (
-    rows
-        .map((row) => `${row.label}: ${formatBookedHours(row.hours)} · ${formatBookedSessions(row.sessions)}`)
-        .join(', ')
-);
+const typeChipClass = (type: string): string => {
+    const known: Record<string, TRehearsalType | undefined> = {
+        rehearsal: 'rehearsal',
+        recording: 'recording',
+        shooting: 'shooting',
+    };
+    const slot = known[type];
+    if (slot) {
+        return `${ui.chip} ${ui.chipStatic} ${rehearsalTypeChipClass(slot)}`;
+    }
+    return `${ui.chip} ${ui.chipStatic} ${css.chipMuted}`;
+};
+
+/**
+ * Разбивка по типам слота теми же словами, что раньше в одной строке.
+ * Каждый тип — отдельный чип цвета репетиции, записи или съёмки.
+ * @param rows Типы, в которых есть часы
+ * @returns Чипы или null, если разбивки нет
+ */
+const TypeChips: React.FC<{ rows: BookingTypeTotals[] }> = ({ rows }) => {
+    if (rows.length === 0) {
+        return null;
+    }
+    return (
+        <div className={css.typeRow}>
+            {rows.map((row) => (
+                <span key={row.type} className={typeChipClass(row.type)}>
+                    {`${row.label}: ${formatBookedHours(row.hours)} · ${formatBookedSessions(row.sessions)}`}
+                </span>
+            ))}
+        </div>
+    );
+};
 
 /**
  * Обзор броней выбранного месяца.
@@ -93,7 +124,7 @@ export const AdminBookingsPage: React.FC = () => {
                 {loading && !stats ? <p className={ui.lead}>Загрузка…</p> : null}
                 {stats ? (
                     <>
-                        <section className={css.card} aria-label="Итоги месяца">
+                        <section className={css.summary} aria-label="Итоги месяца">
                             <div className={css.monthNav}>
                                 <button
                                     type="button"
@@ -115,11 +146,17 @@ export const AdminBookingsPage: React.FC = () => {
                                     ›
                                 </button>
                             </div>
-                            <p className={css.hero}>{formatBookedHours(stats.hours)}</p>
-                            <p className={css.hero}>{formatBookedSessions(stats.sessions)}</p>
-                            {stats.byType.length > 0 ? (
-                                <p className={css.figures}>{formatTypeLine(stats.byType)}</p>
-                            ) : null}
+                            <div className={css.stats}>
+                                <p className={css.stat}>
+                                    <span className={css.statLabel}>Часы</span>
+                                    <span className={css.statValue}>{formatBookedHours(stats.hours)}</span>
+                                </p>
+                                <p className={css.stat}>
+                                    <span className={css.statLabel}>Сессии</span>
+                                    <span className={css.statValue}>{formatBookedSessions(stats.sessions)}</span>
+                                </p>
+                            </div>
+                            <TypeChips rows={stats.byType} />
                         </section>
                         {stats.members.length === 0 ? (
                             <p className={ui.lead}>В этом месяце броней нет.</p>
@@ -136,9 +173,7 @@ export const AdminBookingsPage: React.FC = () => {
                                             {' · '}
                                             {formatBookedSessions(member.sessions)}
                                         </p>
-                                        {member.byType.length > 0 ? (
-                                            <p className={css.figures}>{formatTypeLine(member.byType)}</p>
-                                        ) : null}
+                                        <TypeChips rows={member.byType} />
                                     </li>
                                 ))}
                             </ul>

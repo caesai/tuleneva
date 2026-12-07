@@ -124,6 +124,15 @@ const ok = (body: unknown) => ({
     json: async () => body,
 }) as Response;
 
+/**
+ * Плитка собирает подпись и число из двух элементов. Смысл фразы тот же.
+ * @param text Фраза целиком
+ * @returns Матчер Testing Library
+ */
+const tilePhrase = (text: string) => (_content: string, element: Element | null) => (
+    (element?.textContent ?? '').replace(/\s+/g, ' ').trim() === text
+);
+
 describe('AdminRentPage', () => {
     beforeEach(() => {
         vi.mocked(APIGetUsers).mockResolvedValue(ok([
@@ -163,9 +172,9 @@ describe('AdminRentPage', () => {
         expect(within(boris).getByText('Частично, просрочено')).toBeInTheDocument();
         expect(screen.getByText(/Сейчас 10 000 ₽ с человека/)).toBeInTheDocument();
         const totals = screen.getByRole('region', { name: 'Итоги месяца' });
-        expect(within(totals).getByText('Аренда студии целиком 50 000 ₽')).toBeInTheDocument();
-        expect(within(totals).getByText('Пришло 4 000 ₽')).toBeInTheDocument();
-        expect(within(totals).getByText('До цели ещё 46 000 ₽')).toBeInTheDocument();
+        expect(within(totals).getByText(tilePhrase('Аренда студии целиком 50 000 ₽'))).toBeInTheDocument();
+        expect(within(totals).getByText(tilePhrase('Пришло 4 000 ₽'))).toBeInTheDocument();
+        expect(within(totals).getByText(tilePhrase('До цели ещё 46 000 ₽'))).toBeInTheDocument();
         expect(within(totals).getByText('Начислено 20 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Принято 4 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Осталось 16 000 ₽')).toBeInTheDocument();
@@ -276,8 +285,8 @@ describe('AdminRentPage', () => {
         await user.click(screen.getByRole('button', { name: 'Следующий месяц' }));
         const january = screen.getByRole('region', { name: 'Итоги месяца' });
         expect(within(january).getByRole('heading', { name: 'январь 2027' })).toBeInTheDocument();
-        expect(within(january).getByText('Пришло 0 ₽')).toBeInTheDocument();
-        expect(within(january).getByText('До цели ещё 50 000 ₽')).toBeInTheDocument();
+        expect(within(january).getByText(tilePhrase('Пришло 0 ₽'))).toBeInTheDocument();
+        expect(within(january).getByText(tilePhrase('До цели ещё 50 000 ₽'))).toBeInTheDocument();
         expect(screen.getByText('За этот месяц платежей нет.')).toBeInTheDocument();
 
         await user.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
@@ -297,8 +306,8 @@ describe('AdminRentPage', () => {
                 note: 'на карту',
             });
         });
-        expect(screen.getByText('Пришло 7 000 ₽')).toBeInTheDocument();
-        expect(screen.getByText('До цели ещё 43 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText(tilePhrase('Пришло 7 000 ₽'))).toBeInTheDocument();
+        expect(screen.getByText(tilePhrase('До цели ещё 43 000 ₽'))).toBeInTheDocument();
         expect(screen.getByText('на карту')).toBeInTheDocument();
 
         vi.mocked(APIDeleteRentIncome).mockResolvedValue(ok(ledger));
