@@ -398,7 +398,7 @@ export const AdminMusicPage: React.FC = () => {
     if (isLoading || authStatus === 'loading') {
         return (
             <main className={css.page}>
-                <AppHeader title="Музыка" backTo="/admin" backLabel="Назад" />
+                <AppHeader title="Музыка" backTo="/admin" backLabel="К разделам" />
                 <div className={css.body}>
                     <SkeletonSlot pending label="Загрузка записей" skeleton={<LibrarySkeleton />} />
                 </div>
@@ -410,7 +410,7 @@ export const AdminMusicPage: React.FC = () => {
         return (
             <main className={css.page}>
                 <p>Публиковать музыку может только супер-админ.</p>
-                <Link to="/admin">К пользователям</Link>
+                <Link to="/admin">К разделам</Link>
             </main>
         );
     }
@@ -432,7 +432,7 @@ export const AdminMusicPage: React.FC = () => {
 
     return (
         <main className={css.page}>
-            <AppHeader title="Музыка" backTo="/admin" backLabel="Назад">
+            <AppHeader title="Музыка" backTo="/admin" backLabel="К разделам">
                 <button
                     type="button"
                     className={css.addButton}

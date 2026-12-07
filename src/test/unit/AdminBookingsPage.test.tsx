@@ -86,6 +86,7 @@ describe('AdminBookingsPage', () => {
             </MemoryRouter>,
         );
 
+        expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
         const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
         expect(within(totals).getByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
         expect(within(totals).getByText('Часы')).toBeInTheDocument();

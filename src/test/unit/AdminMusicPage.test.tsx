@@ -77,6 +77,7 @@ describe('AdminMusicPage', () => {
             </MemoryRouter>,
         );
         expect(screen.getByText(/только супер-админ/)).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
         expect(screen.queryByLabelText('Файл MP3')).not.toBeInTheDocument();
     });
 

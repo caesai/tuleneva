@@ -363,3 +363,31 @@ export const RentIcon: React.FC<IconProps> = ({ className }) => (
         <path d="M8 16h5" />
     </LineIcon>
 );
+
+/**
+ * Два человека. Плитка «Участники» на главной админки.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const PeopleIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <circle cx="16.35" cy="8.35" r="2.05" />
+        <path d="M14.7 14.7a3.3 3.3 0 0 1 4.55 3.1v1.7" />
+        <circle cx="9.15" cy="9.15" r="2.45" />
+        <path d="M4.15 19.6v-.7a3.9 3.9 0 0 1 3.9-3.9h2.2a3.9 3.9 0 0 1 3.9 3.9v.7" />
+    </LineIcon>
+);
+
+/**
+ * Календарь. Плитка «Брони» на главной админки.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const CalendarIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <rect x="3.75" y="5" width="16.5" height="15.25" rx="2" />
+        <path d="M3.75 10h16.5" />
+        <path d="M8 3.25v3.5" />
+        <path d="M16 3.25v3.5" />
+    </LineIcon>
+);

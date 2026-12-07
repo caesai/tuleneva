@@ -1,6 +1,7 @@
 /**
  * @file Маршруты приложения. Ленивые страницы при битом чанке обновляются один раз.
- * Сводка броней живёт в админке отдельно от журнала аренды.
+ * /admin — плитки разделов. Список людей на /admin/users.
+ * Сводка броней живёт отдельно от журнала аренды.
  */
 import React, { useEffect, useState, Suspense } from 'react';
 import { lazyWithRetry } from '@/boot/lazyWithRetry.ts';
@@ -31,6 +32,10 @@ import { EMAIL_AUTH_UI_ENABLED } from '@/config/emailAuthUi.ts';
 
 const TimeTablePage = lazyWithRetry(() =>
     import('@/pages/TimeTablePage/TimeTablePage.tsx').then((m) => ({ default: m.TimeTablePage })),
+);
+
+const AdminHomePage = lazyWithRetry(() =>
+    import('@/pages/AdminHomePage/AdminHomePage.tsx').then((m) => ({ default: m.AdminHomePage })),
 );
 
 const AdminPage = lazyWithRetry(() =>
@@ -288,6 +293,14 @@ const App: React.FC = () => {
                                 <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
                                 <Route
                                     path="/admin"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminHomePage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/users"
                                     element={
                                         <AdminRoute>
                                             <AdminPage />

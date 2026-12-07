@@ -87,7 +87,7 @@ const signInAsAdmin = async (page: import('@playwright/test').Page) => {
 test('битый чанк админки один раз перезагружает и открывает приложение', async ({ page }) => {
     await signInAsAdmin(page);
     let htmlResponses = 0;
-    await page.route(/AdminPage\.tsx/, async (route) => {
+    await page.route(/AdminHomePage\.tsx/, async (route) => {
         if (htmlResponses === 0) {
             htmlResponses += 1;
             await route.fulfill({
@@ -101,7 +101,7 @@ test('битый чанк админки один раз перезагружа�
     });
 
     await page.goto('/admin');
-    await expect(page.getByRole('heading', { name: 'Управление пользователями' })).toBeVisible({
+    await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible({
         timeout: 20_000,
     });
     expect(htmlResponses).toBe(1);

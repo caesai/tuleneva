@@ -112,7 +112,7 @@ export const AdminBookingsPage: React.FC = () => {
 
     return (
         <div className={css.page}>
-            <AppHeader title="Брони" backTo="/admin" backLabel="К пользователям" />
+            <AppHeader title="Брони" backTo="/admin" backLabel="К разделам" />
             <div className={css.shell}>
                 <p className={ui.lead}>
                     Часы и сессии, которые ещё стоят в расписании. Месяц — календарь Москвы.
