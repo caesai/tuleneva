@@ -1,3 +1,6 @@
+/**
+ * @file Список пользователей. Ссылки разделов — те же кнопки, что и раньше.
+ */
 .adminPage {
     background: #fff;
     color: #111;
@@ -224,12 +227,18 @@
     border: 1px solid #e6e6e6;
 }
 
+.sectionLinks {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 12px;
+}
+
 .rentLink {
     display: flex;
     align-items: center;
     justify-content: center;
     min-height: 44px;
-    margin-bottom: 12px;
     border: 1px solid #e6e6e6;
     border-radius: 12px;
     color: #111;
