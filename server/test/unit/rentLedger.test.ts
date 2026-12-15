@@ -1,178 +1,162 @@
 /**
- * @file Календарь аренды: срок до 5-го по Москве и ставка, которая действовала в том месяце.
+ * @file Котёл месяца: аренда закрывается первой, остаток после целей — доход.
  */
 import { describe, expect, it } from 'vitest';
 import {
-    RENT_DUE_DAY,
     RENT_LEDGER_START_MONTH,
-    applicableRentRate,
+    allocateRentMonth,
+    applicableRentAmount,
     assembleRentPaymentLog,
-    assessRentMonth,
-    formatRentStillNeeded,
-    formatRentTargetGap,
+    formatRentIncome,
+    formatRentShortfall,
     formatRubles,
-    isRentMonthOverdue,
     moscowMonthKey,
     shiftRentMonth,
-    summarizeRentMonth,
+    type RentGoalView,
 } from '../../../shared/rentLedger';
 
-describe('rent month status', () => {
-    const december = '2026-12';
+const rent = (over: Partial<RentGoalView> = {}): RentGoalView => ({
+    id: 'a'.repeat(24),
+    title: 'Аренда',
+    kind: 'permanent',
+    main: true,
+    openedMonth: '2026-12',
+    retiredMonth: null,
+    amounts: [{ effectiveMonth: '2026-12', amountRubles: 50000 }],
+    sortOrder: 0,
+    ...over,
+});
 
-    it('keeps the 5th as the due day and starts the ledger in December 2026', () => {
-        expect(RENT_DUE_DAY).toBe(5);
+const gear = (over: Partial<RentGoalView> = {}): RentGoalView => ({
+    id: 'b'.repeat(24),
+    title: 'Оборудование',
+    kind: 'oneoff',
+    main: false,
+    openedMonth: '2026-12',
+    retiredMonth: null,
+    amounts: [{ effectiveMonth: '2026-12', amountRubles: 20000 }],
+    sortOrder: 1,
+    ...over,
+});
+
+describe('rent goals and the shared pot', () => {
+    it('keeps December 2026 as the first month', () => {
         expect(RENT_LEDGER_START_MONTH).toBe('2026-12');
         expect(shiftRentMonth('2026-12', 1)).toBe('2027-01');
         expect(shiftRentMonth('2026-12', -1)).toBe('2026-11');
-    });
-
-    it('is due through the Moscow 5th and overdue from the 6th', () => {
-        const dec3 = new Date('2026-12-03T09:00:00.000Z');
-        const dec5Evening = new Date('2026-12-05T20:59:00.000Z');
-        const dec6Midnight = new Date('2026-12-05T21:00:00.000Z');
-        const dec5Morning = new Date('2026-12-04T21:00:00.000Z');
-
-        expect(moscowMonthKey(dec3)).toBe('2026-12');
-        expect(isRentMonthOverdue(december, dec3)).toBe(false);
-        expect(isRentMonthOverdue(december, dec5Morning)).toBe(false);
-        expect(isRentMonthOverdue(december, dec5Evening)).toBe(false);
-        expect(isRentMonthOverdue(december, dec6Midnight)).toBe(true);
-
-        const unpaid = { month: december, amountDue: 10000, paid: 0, waived: false };
-        expect(assessRentMonth({ ...unpaid, now: dec3 })).toMatchObject({
-            status: 'unpaid',
-            overdue: false,
-            outstanding: 10000,
-            dueOn: '2026-12-05',
-        });
-        expect(assessRentMonth({ ...unpaid, now: dec5Evening }).overdue).toBe(false);
-        expect(assessRentMonth({ ...unpaid, now: dec6Midnight })).toMatchObject({
-            status: 'unpaid',
-            overdue: true,
-        });
-    });
-
-    it('marks a partial month overdue only after the 5th and clears a paid or waived month', () => {
-        const dec3 = new Date('2026-12-03T09:00:00.000Z');
-        const dec6 = new Date('2026-12-05T21:00:00.000Z');
-        const partial = { month: december, amountDue: 10000, paid: 4000, waived: false };
-
-        expect(assessRentMonth({ ...partial, now: dec3 })).toMatchObject({
-            status: 'partial',
-            overdue: false,
-            outstanding: 6000,
-            paid: 4000,
-        });
-        expect(assessRentMonth({ ...partial, now: dec6 })).toMatchObject({
-            status: 'partial',
-            overdue: true,
-            outstanding: 6000,
-        });
-        expect(assessRentMonth({
-            month: december,
-            amountDue: 10000,
-            paid: 10000,
-            waived: false,
-            now: dec6,
-        })).toMatchObject({
-            status: 'paid',
-            overdue: false,
-            outstanding: 0,
-        });
-        expect(assessRentMonth({
-            month: december,
-            amountDue: 10000,
-            paid: 4000,
-            waived: true,
-            now: dec6,
-        })).toMatchObject({
-            status: 'waived',
-            overdue: false,
-            outstanding: 0,
-            paid: 4000,
-        });
-    });
-
-    it('uses the rate that was already in force and ignores a later one', () => {
-        const rates = [
-            { effectiveMonth: '2026-12', amountRubles: 10000 },
-            { effectiveMonth: '2027-02', amountRubles: 15000 },
-        ];
-        expect(applicableRentRate(rates, '2026-11')).toBeNull();
-        expect(applicableRentRate(rates, '2026-12')?.amountRubles).toBe(10000);
-        expect(applicableRentRate(rates, '2027-01')?.amountRubles).toBe(10000);
-        expect(applicableRentRate(rates, '2027-02')?.amountRubles).toBe(15000);
-        expect(applicableRentRate(rates, '2027-03')?.amountRubles).toBe(15000);
-    });
-
-    it('formats whole rubles', () => {
+        expect(moscowMonthKey(new Date('2026-12-03T09:00:00.000Z'))).toBe('2026-12');
         expect(formatRubles(12000)).toBe('12 000 ₽');
         expect(formatRubles(0)).toBe('0 ₽');
     });
 
-    it('sums the current month and says how far it is from the studio target', () => {
-        const months = [
-            { month: december, amountDue: 10000, paid: 4000, outstanding: 6000, overdue: true },
-            { month: december, amountDue: 10000, paid: 0, outstanding: 0, overdue: false },
-            { month: '2027-01', amountDue: 15000, paid: 0, outstanding: 15000, overdue: false },
+    it('uses the amount already in force and ignores a later one', () => {
+        const amounts = [
+            { effectiveMonth: '2026-12', amountRubles: 50000 },
+            { effectiveMonth: '2027-02', amountRubles: 60000 },
         ];
-        expect(summarizeRentMonth(december, months, 50000)).toEqual({
-            month: december,
-            billed: 20000,
-            paid: 4000,
-            outstanding: 6000,
-            overdue: 6000,
-            targetRubles: 50000,
-            billedGap: 30000,
-            paidGap: 46000,
-            income: 4000,
-            stillNeeded: 46000,
-        });
-        expect(summarizeRentMonth(december, months, null)).toMatchObject({
-            targetRubles: null,
-            billedGap: null,
-            paidGap: null,
-            billed: 20000,
-            income: 4000,
-            stillNeeded: null,
-        });
-        expect(summarizeRentMonth(december, months, 15000).billedGap).toBe(-5000);
-        expect(summarizeRentMonth(december, months, 50000, [
-            { month: december, amountRubles: 10000 },
-            { month: '2027-01', amountRubles: 9000 },
-        ])).toMatchObject({
-            paid: 4000,
-            paidGap: 46000,
-            income: 14000,
-            stillNeeded: 36000,
-        });
-        expect(formatRentTargetGap('billed', 30000)).toBe('Начислено меньше цели на 30 000 ₽');
-        expect(formatRentTargetGap('paid', -1000)).toBe('Принято больше цели на 1 000 ₽');
-        expect(formatRentTargetGap('billed', 0)).toBe('Начисления совпадают с целью');
-        expect(formatRentTargetGap('paid', 0)).toBe('Принятое совпадает с целью');
-        expect(formatRentTargetGap('paid', null)).toBe('');
-        expect(formatRentStillNeeded(46000)).toBe('До цели ещё 46 000 ₽');
-        expect(formatRentStillNeeded(0)).toBe('Цель закрыта');
-        expect(formatRentStillNeeded(-1000)).toBe('Больше цели на 1 000 ₽');
+        expect(applicableRentAmount(amounts, '2026-11')).toBeNull();
+        expect(applicableRentAmount(amounts, '2026-12')?.amountRubles).toBe(50000);
+        expect(applicableRentAmount(amounts, '2027-01')?.amountRubles).toBe(50000);
+        expect(applicableRentAmount(amounts, '2027-02')?.amountRubles).toBe(60000);
     });
 
-    it('puts the newest payment first and keeps a standalone row separate', () => {
+    it('fills rent first, then the other goal, and calls the surplus income', () => {
+        const december = allocateRentMonth('2026-12', [gear(), rent()], [
+            { month: '2026-12', amountRubles: 80000 },
+        ]);
+        expect(december.goals.map((goal) => goal.title)).toEqual(['Аренда', 'Оборудование']);
+        expect(december.goals[0]).toMatchObject({ coveredRubles: 50000, remainingRubles: 0 });
+        expect(december.goals[1]).toMatchObject({ coveredRubles: 20000, remainingRubles: 0 });
+        expect(december).toMatchObject({
+            potRubles: 80000,
+            goalsTotalRubles: 70000,
+            incomeRubles: 10000,
+            stillNeededRubles: 0,
+        });
+        expect(formatRentIncome(10000)).toBe('Доход 10 000 ₽');
+        expect(formatRentShortfall(0)).toBe('Цели закрыты');
+    });
+
+    it('carries an uncovered one-off and does not carry last month’s income', () => {
+        const goals = [rent(), gear()];
+        const short = allocateRentMonth('2026-12', goals, [
+            { month: '2026-12', amountRubles: 60000 },
+        ]);
+        expect(short.goals[1]).toMatchObject({ coveredRubles: 10000, remainingRubles: 10000 });
+        expect(short.incomeRubles).toBe(0);
+        expect(formatRentShortfall(10000)).toBe('До целей ещё 10 000 ₽');
+        expect(formatRentIncome(0)).toBe('Доход 0 ₽');
+
+        const january = allocateRentMonth('2027-01', goals, [
+            { month: '2026-12', amountRubles: 60000 },
+            { month: '2027-01', amountRubles: 70000 },
+        ]);
+        expect(january.potRubles).toBe(70000);
+        expect(january.goals.map((goal) => [goal.title, goal.amountRubles, goal.coveredRubles])).toEqual([
+            ['Аренда', 50000, 50000],
+            ['Оборудование', 10000, 10000],
+        ]);
+        expect(january.incomeRubles).toBe(10000);
+
+        const covered = allocateRentMonth('2027-01', goals, [
+            { month: '2026-12', amountRubles: 80000 },
+            { month: '2027-01', amountRubles: 55000 },
+        ]);
+        expect(covered.goals.map((goal) => goal.title)).toEqual(['Аренда']);
+        expect(covered.incomeRubles).toBe(5000);
+        expect(covered.potRubles).toBe(55000);
+    });
+
+    it('keeps a past permanent amount and drops a retired goal', () => {
+        const changing = rent({
+            amounts: [
+                { effectiveMonth: '2026-12', amountRubles: 50000 },
+                { effectiveMonth: '2027-02', amountRubles: 60000 },
+            ],
+        });
+        expect(allocateRentMonth('2027-01', [changing], []).goals[0].amountRubles).toBe(50000);
+        expect(allocateRentMonth('2027-02', [changing], []).goals[0].amountRubles).toBe(60000);
+
+        const stopped = rent({ retiredMonth: '2027-02' });
+        expect(allocateRentMonth('2027-01', [stopped], []).goals).toHaveLength(1);
+        expect(allocateRentMonth('2027-02', [stopped], [
+            { month: '2027-02', amountRubles: 1000 },
+        ])).toMatchObject({
+            goals: [],
+            potRubles: 1000,
+            incomeRubles: 0,
+        });
+    });
+
+    it('does not call money income while there are no goals', () => {
+        expect(allocateRentMonth('2026-12', [], [
+            { month: '2026-12', amountRubles: 4000 },
+        ])).toEqual({
+            month: '2026-12',
+            potRubles: 4000,
+            goals: [],
+            goalsTotalRubles: 0,
+            incomeRubles: 0,
+            stillNeededRubles: 0,
+        });
+    });
+
+    it('puts the newest payment first and keeps an old charge row', () => {
         const rows = assembleRentPaymentLog(
             [{
                 userId: 'a'.repeat(24),
-                month: december,
+                month: '2026-12',
                 payerName: 'Анна',
                 payments: [{
                     id: 'b'.repeat(24),
                     amountRubles: 4000,
                     recordedAt: '2026-12-03T09:00:00.000Z',
-                    note: 'доля',
+                    note: 'старое',
                 }],
             }],
             [{
                 id: 'c'.repeat(24),
-                month: december,
+                month: '2026-12',
                 amountRubles: 1500,
                 paidOn: '2026-12-06T09:00:00.000Z',
                 payerName: 'Пётр',
@@ -182,6 +166,6 @@ describe('rent month status', () => {
         );
         expect(rows.map((row) => row.payerName)).toEqual(['Пётр', 'Анна']);
         expect(rows[0]).toMatchObject({ source: 'income', userId: null, amountRubles: 1500 });
-        expect(rows[1]).toMatchObject({ source: 'charge', note: 'доля', userId: 'a'.repeat(24) });
+        expect(rows[1]).toMatchObject({ source: 'charge', note: 'старое', userId: 'a'.repeat(24) });
     });
 });

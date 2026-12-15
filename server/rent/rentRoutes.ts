@@ -1,6 +1,6 @@
 /**
- * @file HTTP журнала аренды.
- * Правки — только admin / super_admin. Участник читает только свой журнал.
+ * @file HTTP журнала студии.
+ * Правки — только admin / super_admin. Участник читает только свой ответ.
  * Напоминания в Telegram этот модуль не отправляет.
  */
 import express, { type RequestHandler, type Response } from 'express';
@@ -8,29 +8,26 @@ import { requireAdmin } from '../auth/requireAdmin';
 import { requireDbUser } from '../auth/requireDbUser';
 import {
     AddRentContributorRequestSchema,
+    CreateRentGoalRequestSchema,
     RecordRentMovementRequestSchema,
-    RecordRentPaymentRequestSchema,
     RemoveRentContributorRequestSchema,
     ResetRentLedgerRequestSchema,
-    SetRentRateRequestSchema,
-    SetRentTargetRequestSchema,
+    UpdateRentGoalRequestSchema,
 } from '../../shared/contracts/rent';
 import {
     RentLedgerError,
     addContributor,
-    deleteChargeMonth,
+    createGoal,
+    deleteGoal,
     deleteIncome,
     deletePayment,
     getAdminLedger,
     getMyLedger,
     parseRentPaidOn,
     recordMovement,
-    recordPayment,
     removeContributor,
     resetLedger,
-    setSharedRate,
-    setStudioTarget,
-    waiveMonth,
+    updateGoal,
 } from './ledger';
 
 interface RentRouterOptions {
@@ -82,10 +79,10 @@ export const createRentRouter = ({
 
     /**
      * @route GET /api/rent/me
-     * @description Свой статус и история. Чужих имён и сумм в ответе нет.
-     * Текущий месяц активного участника открывается при чтении.
+     * @description Свой статус. Чужих имён и платежей в ответе нет.
+     * Активный участник видит прогресс целей текущего месяца.
      * @access Любой пользователь из базы
-     * @returns contributor, ставка если человек в списке, свои месяцы
+     * @returns contributor, итог месяца если человек в списке, свои переводы
      */
     router.get('/me', ...member, async (req, res) => {
         const dbUser = requireDbUser(req, res);
@@ -101,7 +98,7 @@ export const createRentRouter = ({
 
     /**
      * @route GET /api/rent/admin
-     * @description Список платящих, ставка, цель, приходы и журнал платежей.
+     * @description Цели, общий котёл, журнал платежей и участники.
      * @access admin / super_admin
      * @returns Журнал студии
      */
@@ -116,26 +113,86 @@ export const createRentRouter = ({
     });
 
     /**
-     * @route PUT /api/rent/admin/rate
-     * @description Общая сумма с месяца. Прошлый месяц не меняется.
+     * @route POST /api/rent/admin/goals
+     * @description Новая цель. Основная — только постоянная, и такая уже может быть.
      * @access admin / super_admin
+     * @param {string} req.body.title Название
      * @param {number} req.body.amountRubles Целые рубли
-     * @param {string} req.body.effectiveMonth YYYY-MM, не раньше текущего
-     * @returns Журнал, сколько месяцев обновлено и сколько заморожено
+     * @param {'permanent'|'oneoff'} req.body.kind Постоянная или разовая
+     * @param {string} req.body.openedMonth YYYY-MM, не раньше текущего
+     * @param {boolean} [req.body.main] Сделать основной. Только если её ещё нет
+     * @returns Журнал
      */
-    router.put('/admin/rate', ...admin, async (req, res) => {
+    router.post('/admin/goals', ...admin, async (req, res) => {
         const dbUser = requireDbUser(req, res);
         if (!dbUser) return;
-        const parsed = SetRentRateRequestSchema.safeParse(req.body);
+        const parsed = CreateRentGoalRequestSchema.safeParse(req.body);
         if (!parsed.success) {
-            res.status(400).json({ message: 'Проверьте сумму и месяц' });
+            res.status(400).json({ message: 'Проверьте цель' });
             return;
         }
         try {
-            const body = await setSharedRate({
+            const body = await createGoal({
+                title: parsed.data.title,
+                amountRubles: parsed.data.amountRubles,
+                kind: parsed.data.kind,
+                openedMonth: parsed.data.openedMonth,
+                main: parsed.data.main === true,
+                actorId: String(dbUser._id),
+                now: new Date(),
+            });
+            res.status(201).json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route PATCH /api/rent/admin/goals/:goalId
+     * @description Название, новая сумма или остановка. Прошлый месяц не меняется.
+     * Аренду остановить нельзя.
+     * @access admin / super_admin
+     * @param {string} req.params.goalId Id цели
+     * @param {string} [req.body.title] Новое название
+     * @param {number} [req.body.amountRubles] Новая сумма
+     * @param {string} [req.body.effectiveMonth] С какого месяца сумма постоянной цели
+     * @param {string} [req.body.retiredMonth] С какого месяца цель больше не учитывать
+     * @returns Журнал
+     */
+    router.patch('/admin/goals/:goalId', ...admin, async (req, res) => {
+        if (!requireDbUser(req, res)) return;
+        const parsed = UpdateRentGoalRequestSchema.safeParse(req.body);
+        if (!parsed.success) {
+            res.status(400).json({ message: 'Проверьте цель' });
+            return;
+        }
+        try {
+            const body = await updateGoal({
+                goalId: routeParam(req.params.goalId),
+                now: new Date(),
+                title: parsed.data.title,
                 amountRubles: parsed.data.amountRubles,
                 effectiveMonth: parsed.data.effectiveMonth,
-                setBy: String(dbUser._id),
+                retiredMonth: parsed.data.retiredMonth,
+            });
+            res.json(body);
+        } catch (err) {
+            sendRentError(res, err);
+        }
+    });
+
+    /**
+     * @route DELETE /api/rent/admin/goals/:goalId
+     * @description Удаляет цель, которая ещё не вошла в прошлый месяц. Аренду не удаляет.
+     * @access admin / super_admin
+     * @param {string} req.params.goalId Id цели
+     * @returns Журнал
+     */
+    router.delete('/admin/goals/:goalId', ...admin, async (req, res) => {
+        if (!requireDbUser(req, res)) return;
+        try {
+            const body = await deleteGoal({
+                goalId: routeParam(req.params.goalId),
                 now: new Date(),
             });
             res.json(body);
@@ -146,10 +203,9 @@ export const createRentRouter = ({
 
     /**
      * @route POST /api/rent/admin/contributors
-     * @description Добавляет человека. Текущий месяц входит в журнал, если его не списать.
+     * @description Добавляет участника. Месячная сумма ему не назначается.
      * @access admin / super_admin
      * @param {string} req.body.userId Id пользователя
-     * @param {boolean} [req.body.waiveCurrentMonth] Сразу списать текущий месяц
      * @returns Журнал
      */
     router.post('/admin/contributors', ...admin, async (req, res) => {
@@ -164,7 +220,6 @@ export const createRentRouter = ({
             const body = await addContributor({
                 userId: parsed.data.userId,
                 actorId: String(dbUser._id),
-                waiveCurrentMonth: parsed.data.waiveCurrentMonth === true,
                 now: new Date(),
             });
             res.status(201).json(body);
@@ -175,12 +230,11 @@ export const createRentRouter = ({
 
     /**
      * @route DELETE /api/rent/admin/contributors/:userId
-     * @description Будущие месяцы этому человеку не открываются.
-     * Без `eraseHistory` уже открытый месяц остаётся.
-     * С `eraseHistory: true` удаляются его начисления, платежи и списания.
+     * @description Убирает человека из участников. Платежи котла остаются.
+     * С `eraseHistory: true` удаляются его старые начисления.
      * @access admin / super_admin
      * @param {string} req.params.userId Id пользователя
-     * @param {boolean} [req.body.eraseHistory] Стереть историю этого человека
+     * @param {boolean} [req.body.eraseHistory] Стереть старые начисления
      * @returns Журнал
      */
     router.delete('/admin/contributors/:userId', ...admin, async (req, res) => {
@@ -207,9 +261,8 @@ export const createRentRouter = ({
 
     /**
      * @route POST /api/rent/admin/payments
-     * @description Платёж за месяц. Открытый долг участника закрывается так же,
-     * как отметка оплаты. Иначе сумма остаётся отдельным приходом и в цель входит.
-     * Начисление ради прихода не создаётся.
+     * @description Платёж в общий котёл месяца. К конкретной цели не привязан
+     * и старое начисление не закрывает.
      * @access admin / super_admin
      * @param {string} req.body.month Месяц YYYY-MM, не раньше декабря 2026
      * @param {number} req.body.amountRubles Целые рубли
@@ -255,9 +308,9 @@ export const createRentRouter = ({
 
     /**
      * @route DELETE /api/rent/admin/income/:paymentId
-     * @description Удаляет отдельный приход. Начисления долей не меняет.
+     * @description Удаляет платёж котла. Старые начисления не меняет.
      * @access admin / super_admin
-     * @param {string} req.params.paymentId Id прихода
+     * @param {string} req.params.paymentId Id платежа
      * @returns Журнал
      */
     router.delete('/admin/income/:paymentId', ...admin, async (req, res) => {
@@ -274,70 +327,10 @@ export const createRentRouter = ({
     });
 
     /**
-     * @route POST /api/rent/admin/charges/:userId/:month/payments
-     * @description Отмечает полную или частичную оплату. Сумма не больше остатка.
-     * @access admin / super_admin
-     * @param {string} req.params.userId Id участника
-     * @param {string} req.params.month YYYY-MM
-     * @param {number} req.body.amountRubles Принятые рубли
-     * @returns Журнал
-     */
-    router.post('/admin/charges/:userId/:month/payments', ...admin, async (req, res) => {
-        const dbUser = requireDbUser(req, res);
-        if (!dbUser) return;
-        const parsed = RecordRentPaymentRequestSchema.safeParse(req.body);
-        if (!parsed.success) {
-            res.status(400).json({ message: 'Укажите сумму в целых рублях' });
-            return;
-        }
-        try {
-            const body = await recordPayment({
-                userId: routeParam(req.params.userId),
-                month: routeParam(req.params.month),
-                amountRubles: parsed.data.amountRubles,
-                actorId: String(dbUser._id),
-                now: new Date(),
-            });
-            res.json(body);
-        } catch (err) {
-            sendRentError(res, err);
-        }
-    });
-
-    /**
-     * @route PUT /api/rent/admin/target
-     * @description Цель аренды студии целиком. Доли участников не меняет. Прошлый месяц не меняется.
-     * @access admin / super_admin
-     * @param {number} req.body.amountRubles Целые рубли
-     * @param {string} req.body.effectiveMonth YYYY-MM, не раньше текущего
-     * @returns Журнал
-     */
-    router.put('/admin/target', ...admin, async (req, res) => {
-        const dbUser = requireDbUser(req, res);
-        if (!dbUser) return;
-        const parsed = SetRentTargetRequestSchema.safeParse(req.body);
-        if (!parsed.success) {
-            res.status(400).json({ message: 'Проверьте сумму и месяц' });
-            return;
-        }
-        try {
-            const body = await setStudioTarget({
-                amountRubles: parsed.data.amountRubles,
-                effectiveMonth: parsed.data.effectiveMonth,
-                setBy: String(dbUser._id),
-                now: new Date(),
-            });
-            res.json(body);
-        } catch (err) {
-            sendRentError(res, err);
-        }
-    });
-
-    /**
      * @route DELETE /api/rent/admin/charges/:userId/:month/payments/:paymentId
-     * @description Удаляет одну принятую сумму. Остаток и статус месяца пересчитываются.
+     * @description Удаляет старую отметку внутри начисления. Котёл месяца пересчитывается.
      * @access admin / super_admin
-     * @param {string} req.params.userId Id участника
+     * @param {string} req.params.userId Id человека, на котором висит старое начисление
      * @param {string} req.params.month YYYY-MM
      * @param {string} req.params.paymentId Id платежа
      * @returns Журнал
@@ -358,31 +351,9 @@ export const createRentRouter = ({
     });
 
     /**
-     * @route DELETE /api/rent/admin/charges/:userId/:month
-     * @description Удаляет месяц вместе с платежами и списанием. Сам он снова не открывается.
-     * @access admin / super_admin
-     * @param {string} req.params.userId Id участника
-     * @param {string} req.params.month YYYY-MM
-     * @returns Журнал
-     */
-    router.delete('/admin/charges/:userId/:month', ...admin, async (req, res) => {
-        if (!requireDbUser(req, res)) return;
-        try {
-            const body = await deleteChargeMonth({
-                userId: routeParam(req.params.userId),
-                month: routeParam(req.params.month),
-                now: new Date(),
-            });
-            res.json(body);
-        } catch (err) {
-            sendRentError(res, err);
-        }
-    });
-
-    /**
      * @route POST /api/rent/admin/reset
-     * @description Удаляет начисления, платежи, отдельные приходы и список платящих.
-     * Доля каждого и цель студии остаются. Без `{ confirm: true }` ничего не стирает.
+     * @description Удаляет платежи, старые начисления и список участников.
+     * Цели остаются. Без `{ confirm: true }` ничего не стирает.
      * @access admin / super_admin
      * @param {true} req.body.confirm Подтверждение очистки
      * @returns Журнал
@@ -396,30 +367,6 @@ export const createRentRouter = ({
         }
         try {
             res.json(await resetLedger(new Date()));
-        } catch (err) {
-            sendRentError(res, err);
-        }
-    });
-
-    /**
-     * @route POST /api/rent/admin/charges/:userId/:month/waive
-     * @description Списывает остаток месяца. Уже принятые деньги остаются в истории.
-     * @access admin / super_admin
-     * @param {string} req.params.userId Id участника
-     * @param {string} req.params.month YYYY-MM
-     * @returns Журнал
-     */
-    router.post('/admin/charges/:userId/:month/waive', ...admin, async (req, res) => {
-        const dbUser = requireDbUser(req, res);
-        if (!dbUser) return;
-        try {
-            const body = await waiveMonth({
-                userId: routeParam(req.params.userId),
-                month: routeParam(req.params.month),
-                actorId: String(dbUser._id),
-                now: new Date(),
-            });
-            res.json(body);
         } catch (err) {
             sendRentError(res, err);
         }

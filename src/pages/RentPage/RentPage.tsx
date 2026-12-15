@@ -1,6 +1,6 @@
 /**
- * @file Личный статус аренды. Участник видит только свои месяцы.
- * Отметить оплату отсюда нельзя.
+ * @file Личная страница участника целей студии.
+ * Чужих платежей и имён здесь нет. Отметить перевод отсюда нельзя.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
@@ -10,16 +10,17 @@ import { useAuth } from '@/hooks/useAuth.ts';
 import ui from '@/theme/ui.module.css';
 import css from './RentPage.module.css';
 import {
-    formatRentDueLabel,
+    formatRentIncome,
     formatRentMonthTitle,
+    formatRentShortfall,
     formatRubles,
-    rentStatusText,
+    rentGoalKindText,
+    type RentGoalProgress,
     type RentMeResponse,
-    type RentMonthView,
 } from '../../../shared/rentLedger.ts';
 
 /**
- * Дата платежа по календарю Москвы.
+ * Дата перевода по календарю Москвы.
  * @param iso Метка из журнала
  * @returns Короткая дата
  */
@@ -28,51 +29,42 @@ const formatPaidOn = (iso: string): string => (
 );
 
 /**
- * Цвет чипа, тот же смысл, что в админке.
- * @param month Месяц
- * @returns Классы
+ * Полоска одной цели. Сумма — общая, без имён.
+ * @param props.goal Прогресс месяца
+ * @returns Карточка
  */
-const statusChipClass = (month: RentMonthView): string => {
-    if (month.status === 'paid') {
-        return `${ui.chip} ${ui.chipStatic} ${ui.chipShooting}`;
-    }
-    if (month.status === 'waived') {
-        return `${ui.chip} ${ui.chipStatic} ${css.muted}`;
-    }
-    if (month.overdue) {
-        return `${ui.chip} ${ui.chipStatic} ${ui.chipRecording}`;
-    }
-    return `${ui.chip} ${ui.chipStatic} ${ui.chipRehearsal}`;
+const GoalCard: React.FC<{ goal: RentGoalProgress }> = ({ goal }) => {
+    const percent = Math.max(0, Math.min(100, (goal.coveredRubles / goal.amountRubles) * 100));
+    const remain = goal.remainingRubles === 0
+        ? 'закрыта'
+        : `ещё ${formatRubles(goal.remainingRubles)}`;
+    return (
+        <article className={css.card} aria-label={goal.title}>
+            <h2 className={css.month}>{goal.title}</h2>
+            <p className={css.kind}>{rentGoalKindText(goal)}</p>
+            <p className={css.amount}>
+                {formatRubles(goal.coveredRubles)}
+                {' из '}
+                {formatRubles(goal.amountRubles)}
+            </p>
+            <div
+                className={css.track}
+                role="progressbar"
+                aria-label={goal.title}
+                aria-valuemin={0}
+                aria-valuemax={goal.amountRubles}
+                aria-valuenow={goal.coveredRubles}
+                aria-valuetext={remain}
+            >
+                <div className={css.fill} style={{ width: `${percent}%` }} />
+            </div>
+            <p className={css.due}>{remain}</p>
+        </article>
+    );
 };
 
 /**
- * Один месяц в истории.
- * @param props.month Месяц журнала
- * @returns Строка
- */
-const MonthLine: React.FC<{ month: RentMonthView }> = ({ month }) => (
-    <li>
-        <div className={css.line}>
-            <strong>{formatRentMonthTitle(month.month)}</strong>
-            <span className={statusChipClass(month)}>{rentStatusText(month.status, month.overdue)}</span>
-        </div>
-        <p className={css.due}>
-            {formatRubles(month.amountDue)}
-            {' · принято '}
-            {formatRubles(month.paid)}
-            {month.outstanding > 0 ? ` · остаток ${formatRubles(month.outstanding)}` : ''}
-        </p>
-        <p className={css.due}>{formatRentDueLabel(month.month)}</p>
-        {month.payments.map((payment) => (
-            <p key={payment.id} className={css.due}>
-                {formatRubles(payment.amountRubles)} · {formatPaidOn(payment.recordedAt)}
-            </p>
-        ))}
-    </li>
-);
-
-/**
- * Личная страница аренды в Mini App и в браузере.
+ * Личная страница в Mini App и в браузере.
  * @returns Страница /app/rent
  */
 export const RentPage: React.FC = () => {
@@ -107,8 +99,7 @@ export const RentPage: React.FC = () => {
         void load();
     }, [isAuthenticated, load]);
 
-    const current = ledger?.months.find((month) => month.month === ledger.currentMonth) ?? null;
-    const history = ledger?.months.filter((month) => month !== current) ?? [];
+    const summary = ledger?.summary ?? null;
 
     return (
         <div className={css.page}>
@@ -117,40 +108,50 @@ export const RentPage: React.FC = () => {
                 {authStatus === 'loading' || loading ? <p className={ui.lead}>Загрузка…</p> : null}
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
                 {authStatus !== 'loading' && !isAuthenticated ? (
-                    <p className={ui.lead}>Войдите, чтобы увидеть свою аренду.</p>
+                    <p className={ui.lead}>Войдите, чтобы открыть страницу.</p>
                 ) : null}
                 {ledger && !ledger.contributor ? (
                     <p className={ui.lead}>
-                        Вы не участвуете в оплате аренды. Студией можно пользоваться как обычно.
+                        Вы не в списке участников. Студией можно пользоваться как обычно.
                     </p>
                 ) : null}
                 {ledger?.contributor ? (
                     <>
-                        {!ledger.active ? (
-                            <p className={ui.lead}>Новые месяцы вам не начисляются. Ниже уже открытые.</p>
-                        ) : null}
-                        {current ? (
-                            <section className={css.card} aria-label={formatRentMonthTitle(current.month)}>
-                                <h2 className={css.month}>{formatRentMonthTitle(current.month)}</h2>
-                                <p className={css.amount}>{formatRubles(current.amountDue)}</p>
-                                <p className={css.due}>{formatRentDueLabel(current.month)}</p>
-                                <span className={statusChipClass(current)}>
-                                    {rentStatusText(current.status, current.overdue)}
-                                </span>
-                                <p className={css.due}>
-                                    Принято {formatRubles(current.paid)}
-                                    {current.outstanding > 0 ? ` · остаток ${formatRubles(current.outstanding)}` : ''}
-                                </p>
-                            </section>
+                        {ledger.active ? (
+                            <p className={ui.lead}>Вы в списке участников.</p>
                         ) : (
-                            <p className={ui.lead}>За этот месяц начисления нет.</p>
+                            <p className={ui.lead}>Вы больше не в списке участников.</p>
                         )}
-                        {history.length > 0 ? (
+                        {summary ? (
+                            summary.goals.length === 0 ? (
+                                <p className={ui.lead}>Целей на этот месяц нет.</p>
+                            ) : (
+                                <section aria-label={formatRentMonthTitle(summary.month)}>
+                                    <h2 className={css.month}>{formatRentMonthTitle(summary.month)}</h2>
+                                    <div className={css.goals}>
+                                        {summary.goals.map((goal) => (
+                                            <GoalCard key={goal.id} goal={goal} />
+                                        ))}
+                                    </div>
+                                    <p className={css.income}>{formatRentIncome(summary.incomeRubles)}</p>
+                                    <p className={css.due}>{formatRentShortfall(summary.stillNeededRubles)}</p>
+                                </section>
+                            )
+                        ) : null}
+                        {ledger.transfers.length > 0 ? (
                             <section>
-                                <h2 className={css.historyTitle}>История</h2>
+                                <h2 className={css.historyTitle}>Ваши переводы</h2>
                                 <ul className={css.history}>
-                                    {history.map((month) => (
-                                        <MonthLine key={month.month} month={month} />
+                                    {ledger.transfers.map((transfer) => (
+                                        <li key={transfer.id}>
+                                            <p className={css.due}>
+                                                {formatRentMonthTitle(transfer.month)}
+                                                {' · '}
+                                                {formatRubles(transfer.amountRubles)}
+                                                {' · '}
+                                                {formatPaidOn(transfer.paidOn)}
+                                            </p>
+                                        </li>
                                     ))}
                                 </ul>
                             </section>

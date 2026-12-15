@@ -1,95 +1,71 @@
 /**
- * @file Правила общего взноса за аренду студии.
- * Доля одна на всех выбранных участников и не зависит от часов репетиций.
- * Цель аренды студии целиком задаётся отдельно и может с ней не совпадать.
- * Месяц и срок «до 5-го» считаются по календарю Europe/Moscow, как закрытые дни.
- * Прошлый месяц хранит долю и цель, которые действовали тогда. Более ранние, чем
- * декабрь 2026, месяцы сами не создаются.
+ * @file Цели студии и общий котёл платежей.
+ * Аренда — основная постоянная цель. Разовая цель, например оборудование,
+ * живёт, пока котёл её не закроет, и остаток переносится на следующие месяцы.
+ * Платежи не привязаны к цели: за месяц сначала закрывается аренда, затем
+ * остальные цели в порядке добавления. Что осталось после целей — доход.
+ * Месяц — календарь Europe/Moscow. Цели раньше декабря 2026 не открываются.
  */
 import { getMoscowNowParts } from './studioHours';
 
-/** Первый месяц, с которого вообще можно начислять аренду. */
+/** Первый месяц, с которого вообще можно вести цели. */
 export const RENT_LEDGER_START_MONTH = '2026-12' as const;
-
-/** Срок оплаты — 5-е число того же месяца. 5-е ещё не просрочка. */
-export const RENT_DUE_DAY = 5;
 
 /** Верхняя граница суммы в рублях: защита от случайного ввода, не бизнес-лимит. */
 export const RENT_MAX_RUBLES = 10_000_000;
 
-/** Состояние месяца в журнале. */
-export type RentMonthStatus = 'unpaid' | 'partial' | 'paid' | 'waived';
+/** Постоянная цель повторяется каждый месяц. Разовая закрывается один раз. */
+export type RentGoalKind = 'permanent' | 'oneoff';
 
-/** Одна принятая сумма. Кто принял, в ответ не входит. Id нужен, чтобы её удалить. */
-export interface RentPaymentView {
-    id: string;
-    amountRubles: number;
-    recordedAt: string;
-}
-
-/** Месяц так, как его видят админ и сам участник. */
-export interface RentMonthView {
-    month: string;
-    amountDue: number;
-    paid: number;
-    outstanding: number;
-    status: RentMonthStatus;
-    overdue: boolean;
-    dueOn: string;
-    waived: boolean;
-    payments: RentPaymentView[];
-}
-
-/** Точка истории общей ставки. */
-export interface RentRateView {
+/** Сумма цели, действующая с месяца включительно. */
+export interface RentAmountPoint {
     amountRubles: number;
     effectiveMonth: string;
 }
 
-/** Свой журнал участника. Чужих имён и сумм здесь нет. */
-export interface RentMeResponse {
-    contributor: boolean;
-    currentMonth: string;
-    active: boolean;
-    rate: RentRateView | null;
-    months: RentMonthView[];
+/** Цель так, как её видит админ. Прогресс месяца считается отдельно. */
+export interface RentGoalView {
+    id: string;
+    title: string;
+    kind: RentGoalKind;
+    /** Аренда. В месяце закрывается первой и не удаляется. */
+    main: boolean;
+    openedMonth: string;
+    /** Месяц, с которого цель больше не входит в котёл. null — ещё действует. */
+    retiredMonth: string | null;
+    amounts: RentAmountPoint[];
+    sortOrder: number;
 }
 
-/** Строка участника в админском журнале. */
-export interface RentContributorView {
-    userId: string;
-    displayName: string;
-    username: string | null;
-    active: boolean;
-    deleted: boolean;
-    outstanding: number;
-    months: RentMonthView[];
+/** Сколько общий котёл закрыл у одной цели в конкретном месяце. */
+export interface RentGoalProgress {
+    id: string;
+    title: string;
+    kind: RentGoalKind;
+    main: boolean;
+    /** Сколько эта цель просит в этом месяце. У разовой — ещё не закрытый остаток. */
+    amountRubles: number;
+    coveredRubles: number;
+    remainingRubles: number;
 }
 
 /**
- * Итоги одного календарного месяца по всем, кто есть в списке.
- * Списание остаётся в `billed`, но не в `outstanding`.
- * `paid` — только платежи в начисления. `income` — все деньги месяца,
- * включая приходы не из списка. Положительный разрыв — до цели не хватает.
+ * Итог одного месяца по общему котлу.
+ * `incomeRubles` — что осталось после всех целей. Пока целей нет, доход не объявляется.
  */
-export interface RentCurrentSummary {
+export interface RentMonthSummary {
     month: string;
-    billed: number;
-    paid: number;
-    outstanding: number;
-    overdue: number;
-    targetRubles: number | null;
-    billedGap: number | null;
-    paidGap: number | null;
-    /** Все платежи месяца: доли и отдельные приходы. */
-    income: number;
-    /** Цель минус `income`. null, пока цель не задана. Отрицательное — пришло больше цели. */
-    stillNeeded: number | null;
+    potRubles: number;
+    goals: RentGoalProgress[];
+    goalsTotalRubles: number;
+    incomeRubles: number;
+    stillNeededRubles: number;
 }
 
 /**
  * Строка общего журнала платежей.
- * `charge` — деньги легли в открытое начисление. `income` — отдельный приход.
+ * `charge` — старая отметка в начислении. `income` — платёж в общий котёл.
+ * Оба входят в котёл месяца и остаются в журнале.
  */
 export interface RentPaymentLogEntry {
     id: string;
@@ -102,26 +78,45 @@ export interface RentPaymentLogEntry {
     note: string;
 }
 
+/** Участник целей. Это не долг и не месячная доля. */
+export interface RentParticipantView {
+    userId: string;
+    displayName: string;
+    username: string | null;
+    active: boolean;
+    deleted: boolean;
+}
+
+/** Свой перевод участника. Чужих имён и сумм здесь нет. */
+export interface RentTransferView {
+    id: string;
+    month: string;
+    amountRubles: number;
+    paidOn: string;
+}
+
+/**
+ * Личная страница. Активный участник видит прогресс целей без имён плательщиков.
+ * Неактивный видит только свои прежние переводы.
+ */
+export interface RentMeResponse {
+    contributor: boolean;
+    currentMonth: string;
+    active: boolean;
+    summary: RentMonthSummary | null;
+    transfers: RentTransferView[];
+}
+
 /** Журнал для admin / super_admin. */
 export interface RentAdminResponse {
     currentMonth: string;
     nextMonth: string;
     ledgerStart: typeof RENT_LEDGER_START_MONTH;
-    rate: RentRateView | null;
-    rates: RentRateView[];
-    target: RentRateView | null;
-    targets: RentRateView[];
-    summary: RentCurrentSummary;
-    /** Все платежи, новые сверху. Админский журнал фильтрует их по месяцу сам. */
+    goals: RentGoalView[];
+    summary: RentMonthSummary;
+    /** Все платежи, новые сверху. Страница фильтрует их по месяцу сама. */
     payments: RentPaymentLogEntry[];
-    contributors: RentContributorView[];
-}
-
-/** Ответ смены ставки: журнал и сколько месяцев трогать было нельзя. */
-export interface SetRentRateResult {
-    ledger: RentAdminResponse;
-    updatedCharges: number;
-    keptCharges: number;
+    contributors: RentParticipantView[];
 }
 
 const MONTH_RE = /^(\d{4})-(0[1-9]|1[0-2])$/;
@@ -206,144 +201,181 @@ export const shiftRentMonth = (month: string, delta: number): string | null => {
 };
 
 /**
- * Неоплаченный остаток просрочен только после 5-го числа этого месяца по Москве.
- * Само 5-е ещё срок, не просрочка. Будущий месяц не просрочен.
- * @param month Ключ YYYY-MM
- * @param now Опорный момент
- * @returns true, если московская дата строго позже 5-го
+ * Сумма, которая действовала в месяце: последняя с effectiveMonth не позже него.
+ * @param amounts История сумм цели
+ * @param month Месяц
+ * @returns Точка или null, если к этому месяцу сумму ещё не задавали
  */
-export const isRentMonthOverdue = (month: string, now: Date): boolean => {
-    const parsed = parseRentMonth(month);
-    if (!parsed) {
-        return false;
-    }
-    const today = getMoscowNowParts(now);
-    const dueKey = parsed.year * 10000 + parsed.month * 100 + RENT_DUE_DAY;
-    const todayKey = today.year * 10000 + today.month * 100 + today.day;
-    return todayKey > dueKey;
-};
-
-/**
- * Ставка, которая действовала в месяце: последняя с effectiveMonth не позже него.
- * @param rates История ставок
- * @param month Месяц начисления
- * @returns Ставка или null, если к этому месяцу сумму ещё не задавали
- */
-export const applicableRentRate = (
-    rates: readonly RentRateView[],
+export const applicableRentAmount = (
+    amounts: readonly RentAmountPoint[],
     month: string,
-): RentRateView | null => {
-    let best: RentRateView | null = null;
-    for (const rate of rates) {
-        if (rate.effectiveMonth > month) {
+): RentAmountPoint | null => {
+    let best: RentAmountPoint | null = null;
+    for (const point of amounts) {
+        if (point.effectiveMonth > month) {
             continue;
         }
-        if (!best || rate.effectiveMonth > best.effectiveMonth) {
-            best = rate;
+        if (!best || point.effectiveMonth > best.effectiveMonth) {
+            best = point;
         }
     }
     return best;
 };
 
 /**
- * Сводит сумму, платежи и списание к статусу месяца.
- * Списание обнуляет остаток, уже принятые деньги остаются в `paid`.
- * Просрочка ставится только если остаток больше нуля и 5-е этого месяца прошло.
- * @param input Снимок месяца и опорное «сейчас»
- * @returns Статус без списка платежей
+ * Полная сумма разовой цели. Она задаётся один раз, в месяц открытия.
+ * @param goal Цель
+ * @returns Рубли или 0, если суммы нет
  */
-export const assessRentMonth = (input: {
-    month: string;
-    amountDue: number;
-    paid: number;
-    waived: boolean;
-    now: Date;
-}): Omit<RentMonthView, 'payments'> => {
-    const amountDue = Math.max(0, Math.trunc(input.amountDue));
-    const paid = Math.max(0, Math.trunc(input.paid));
-    const outstanding = input.waived ? 0 : Math.max(0, amountDue - paid);
-    let status: RentMonthStatus;
-    if (input.waived) {
-        status = 'waived';
-    } else if (outstanding === 0) {
-        status = 'paid';
-    } else if (paid > 0) {
-        status = 'partial';
-    } else {
-        status = 'unpaid';
-    }
-    return {
-        month: input.month,
-        amountDue,
-        paid,
-        outstanding,
-        status,
-        overdue: outstanding > 0 && isRentMonthOverdue(input.month, input.now),
-        dueOn: `${input.month}-${String(RENT_DUE_DAY).padStart(2, '0')}`,
-        waived: input.waived,
-    };
+const oneOffTotal = (goal: RentGoalView): number => {
+    const point = goal.amounts.find((item) => item.effectiveMonth === goal.openedMonth)
+        ?? goal.amounts[0];
+    return point?.amountRubles ?? 0;
 };
 
 /**
- * Сводит месяцы участников к итогам одного календарного месяца
- * и сравнивает их с целью аренды студии, если она задана.
- * Месяцы другого ключа пропускаются. Списанный месяц входит в начисление
- * своей `amountDue`, но его остаток уже ноль.
- * `standalone` — приходы, которые не лежат в начислениях. Их нельзя
- * передавать повторно из платежей долей: иначе сумма задвоится.
+ * Сколько постоянная цель просит в этом месяце.
+ * @param goal Цель
  * @param month Ключ YYYY-MM
- * @param months Месяцы журнала, можно сразу всех участников
- * @param targetRubles Цель на этот месяц или null, если её ещё не задавали
- * @param standalone Отдельные приходы. Чужой месяц в сумму не входит
- * @returns Итоги. Разрыв и «ещё нужно» null, пока нет цели
+ * @returns Сумма или null, если в этом месяце цели нет
  */
-export const summarizeRentMonth = (
+const permanentNeed = (goal: RentGoalView, month: string): number | null => {
+    if (goal.openedMonth > month) {
+        return null;
+    }
+    if (goal.retiredMonth && month >= goal.retiredMonth) {
+        return null;
+    }
+    return applicableRentAmount(goal.amounts, month)?.amountRubles ?? null;
+};
+
+/**
+ * Аренда первая, дальше цели в порядке добавления.
+ * @param left Цель
+ * @param right Цель
+ * @returns Порядок закрытия котлом
+ */
+const compareGoalPriority = (left: RentGoalView, right: RentGoalView): number => {
+    if (left.main !== right.main) {
+        return left.main ? -1 : 1;
+    }
+    if (left.sortOrder !== right.sortOrder) {
+        return left.sortOrder - right.sortOrder;
+    }
+    if (left.openedMonth !== right.openedMonth) {
+        return left.openedMonth < right.openedMonth ? -1 : 1;
+    }
+    return left.id < right.id ? -1 : 1;
+};
+
+/**
+ * Раскладывает общий котёл месяца по целям.
+ * Доход прошлого месяца вперёд не переносится. Незакрытый остаток разовой цели
+ * переносится и в следующем месяце снова встаёт после аренды.
+ * Пока целей нет, пришедшие деньги не называются доходом.
+ * @param month Ключ YYYY-MM
+ * @param goals Все цели, не только этого месяца
+ * @param payments Все платежи журнала. Чужой месяц в котёл этого месяца не входит
+ * @returns Прогресс целей и доход
+ */
+export const allocateRentMonth = (
     month: string,
-    months: readonly Pick<RentMonthView, 'month' | 'amountDue' | 'paid' | 'outstanding' | 'overdue'>[],
-    targetRubles: number | null,
-    standalone: readonly { month: string; amountRubles: number }[] = [],
-): RentCurrentSummary => {
-    let billed = 0;
-    let paid = 0;
-    let outstanding = 0;
-    let overdue = 0;
-    for (const entry of months) {
-        if (entry.month !== month) {
+    goals: readonly RentGoalView[],
+    payments: readonly { month: string; amountRubles: number }[],
+): RentMonthSummary => {
+    const empty: RentMonthSummary = {
+        month,
+        potRubles: 0,
+        goals: [],
+        goalsTotalRubles: 0,
+        incomeRubles: 0,
+        stillNeededRubles: 0,
+    };
+    if (!isRentMonthKey(month)) {
+        return empty;
+    }
+    const pots = new Map<string, number>();
+    for (const payment of payments) {
+        if (!isRentMonthKey(payment.month)) {
             continue;
         }
-        billed += entry.amountDue;
-        paid += entry.paid;
-        outstanding += entry.outstanding;
-        if (entry.overdue) {
-            overdue += entry.outstanding;
+        const amount = Math.max(0, Math.trunc(payment.amountRubles));
+        pots.set(payment.month, (pots.get(payment.month) ?? 0) + amount);
+    }
+    const relevant = goals.filter((goal) => goal.openedMonth <= month);
+    if (relevant.length === 0) {
+        return { ...empty, potRubles: pots.get(month) ?? 0 };
+    }
+    const start = relevant.reduce(
+        (earliest, goal) => (goal.openedMonth < earliest ? goal.openedMonth : earliest),
+        relevant[0].openedMonth,
+    );
+    const remaining = new Map<string, number>();
+    for (const goal of goals) {
+        if (goal.kind === 'oneoff') {
+            remaining.set(goal.id, oneOffTotal(goal));
         }
     }
-    let extra = 0;
-    for (const entry of standalone) {
-        if (entry.month === month) {
-            extra += entry.amountRubles;
+    const ordered = [...goals].sort(compareGoalPriority);
+    let cursor: string | null = start;
+    let guard = 0;
+    while (cursor && cursor <= month && guard < 480) {
+        guard += 1;
+        const original = pots.get(cursor) ?? 0;
+        let pot = original;
+        const progress: RentGoalProgress[] = [];
+        for (const goal of ordered) {
+            let need: number | null;
+            if (goal.kind === 'permanent') {
+                need = permanentNeed(goal, cursor);
+            } else if (goal.openedMonth > cursor || (goal.retiredMonth && cursor >= goal.retiredMonth)) {
+                need = null;
+            } else {
+                const left = remaining.get(goal.id) ?? 0;
+                need = left > 0 ? left : null;
+            }
+            if (need == null || need <= 0) {
+                continue;
+            }
+            const covered = Math.min(need, pot);
+            pot -= covered;
+            if (goal.kind === 'oneoff') {
+                remaining.set(goal.id, need - covered);
+            }
+            if (cursor === month) {
+                progress.push({
+                    id: goal.id,
+                    title: goal.title,
+                    kind: goal.kind,
+                    main: goal.main,
+                    amountRubles: need,
+                    coveredRubles: covered,
+                    remainingRubles: need - covered,
+                });
+            }
         }
+        if (cursor === month) {
+            const goalsTotalRubles = progress.reduce((sum, goal) => sum + goal.amountRubles, 0);
+            const stillNeededRubles = progress.reduce((sum, goal) => sum + goal.remainingRubles, 0);
+            return {
+                month,
+                potRubles: original,
+                goals: progress,
+                goalsTotalRubles,
+                incomeRubles: progress.length === 0 ? 0 : pot,
+                stillNeededRubles,
+            };
+        }
+        cursor = shiftRentMonth(cursor, 1);
     }
-    const income = paid + extra;
-    return {
-        month,
-        billed,
-        paid,
-        outstanding,
-        overdue,
-        targetRubles,
-        billedGap: targetRubles == null ? null : targetRubles - billed,
-        paidGap: targetRubles == null ? null : targetRubles - paid,
-        income,
-        stillNeeded: targetRubles == null ? null : targetRubles - income,
-    };
+    return { ...empty, potRubles: pots.get(month) ?? 0 };
 };
 
 /**
- * Собирает общий журнал платежей из начислений и отдельных приходов.
+ * Собирает общий журнал платежей из старых начислений и платежей котла.
  * Новые даты сверху. При равной дате выше строка с большим id.
- * @param charges Платежи внутри начислений, уже с именем плательщика
- * @param incomes Приходы не из начислений
+ * @param charges Платежи внутри старых начислений, уже с именем
+ * @param incomes Платежи общего котла
  * @returns Строки журнала
  */
 export const assembleRentPaymentLog = (
@@ -405,26 +437,19 @@ export const assembleRentPaymentLog = (
 };
 
 /**
- * Короткая русская подпись статуса для админки и личного экрана.
- * @param status Состояние месяца
- * @param overdue Остаток уже после 5-го
- * @returns Подпись
+ * Короткая подпись вида цели.
+ * @param goal Цель или её прогресс
+ * @returns «основная», «постоянная» или «разовая»
  */
-export const rentStatusText = (status: RentMonthStatus, overdue: boolean): string => {
-    if (status === 'paid') {
-        return 'Оплачено';
+export const rentGoalKindText = (goal: { kind: RentGoalKind; main: boolean }): string => {
+    if (goal.main) {
+        return 'основная';
     }
-    if (status === 'waived') {
-        return 'Списано';
-    }
-    if (status === 'partial') {
-        return overdue ? 'Частично, просрочено' : 'Частично';
-    }
-    return overdue ? 'Просрочено' : 'К оплате';
+    return goal.kind === 'permanent' ? 'постоянная' : 'разовая';
 };
 
 /**
- * Имя для списка аренды. Пустое имя заменяется на username, затем на заглушку.
+ * Имя для списка участников. Пустое имя заменяется на username, затем на заглушку.
  * @param user Поля профиля
  * @returns Одна строка
  */
@@ -464,19 +489,6 @@ export const formatRentMonthFrom = (month: string): string => {
 };
 
 /**
- * «до 5 декабря 2026».
- * @param month Ключ YYYY-MM
- * @returns Срок этого месяца
- */
-export const formatRentDueLabel = (month: string): string => {
-    const parsed = parseRentMonth(month);
-    if (!parsed) {
-        return '';
-    }
-    return `до ${RENT_DUE_DAY} ${GENITIVE[parsed.month - 1]} ${parsed.year}`;
-};
-
-/**
  * Целые рубли с обычным пробелом между разрядами: «12 000 ₽».
  * @param amount Сумма в рублях
  * @returns Строка для интерфейса
@@ -489,48 +501,24 @@ export const formatRubles = (amount: number): string => {
 };
 
 /**
- * Сколько ещё нужно до цели студии по всем деньгам месяца.
- * @param stillNeeded Положительное — не хватает, отрицательное — пришло больше, ноль — цель закрыта
- * @returns Фраза для шапки админки
+ * Доход месяца после целей.
+ * @param incomeRubles Остаток котла. Ноль — цели ещё не закрыты или денег не осталось
+ * @returns Фраза для шапки
  */
-export const formatRentStillNeeded = (stillNeeded: number): string => {
-    if (stillNeeded === 0) {
-        return 'Цель закрыта';
-    }
-    const amount = formatRubles(Math.abs(stillNeeded));
-    return stillNeeded > 0
-        ? `До цели ещё ${amount}`
-        : `Больше цели на ${amount}`;
-};
+export const formatRentIncome = (incomeRubles: number): string => (
+    `Доход ${formatRubles(incomeRubles)}`
+);
 
 /**
- * Насколько начисления или принятые деньги отстают от цели студии.
- * @param kind Что сравниваем с целью
- * @param gap Положительное — не хватает, отрицательное — больше цели, ноль — совпало, null — цели нет
- * @returns Фраза для админки или пустая строка, если цели нет
+ * Хватает ли котла на все цели месяца.
+ * @param stillNeededRubles Сколько целям ещё не хватает
+ * @returns «До целей ещё …» или «Цели закрыты»
  */
-export const formatRentTargetGap = (
-    kind: 'billed' | 'paid',
-    gap: number | null,
-): string => {
-    if (gap == null) {
-        return '';
-    }
-    if (gap === 0) {
-        return kind === 'billed'
-            ? 'Начисления совпадают с целью'
-            : 'Принятое совпадает с целью';
-    }
-    const amount = formatRubles(Math.abs(gap));
-    if (gap > 0) {
-        return kind === 'billed'
-            ? `Начислено меньше цели на ${amount}`
-            : `Принято меньше цели на ${amount}`;
-    }
-    return kind === 'billed'
-        ? `Начислено больше цели на ${amount}`
-        : `Принято больше цели на ${amount}`;
-};
+export const formatRentShortfall = (stillNeededRubles: number): string => (
+    stillNeededRubles > 0
+        ? `До целей ещё ${formatRubles(stillNeededRubles)}`
+        : 'Цели закрыты'
+);
 
 /**
  * Целая сумма в допустимых пределах.

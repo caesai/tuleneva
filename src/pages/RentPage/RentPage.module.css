@@ -1,5 +1,5 @@
 /**
- * @file Личный экран аренды. Чужих сумм здесь нет, поэтому список короткий.
+ * @file Личная страница участника. Чужих имён и платежей здесь нет.
  */
 .page {
     background: #fff;
@@ -40,10 +40,41 @@
     letter-spacing: -0.03em;
 }
 
+.kind {
+    margin: 0;
+    color: #767676;
+    font-size: 13px;
+}
+
 .due {
     margin: 0;
     color: #767676;
     font-size: 14px;
+}
+
+.goals {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.income {
+    margin: 12px 0 0;
+    font-size: 16px;
+    font-weight: 650;
+}
+
+.track {
+    height: 8px;
+    border-radius: 999px;
+    background: #f3f3f3;
+    overflow: hidden;
+}
+
+.fill {
+    height: 100%;
+    background: #111;
+    border-radius: 999px;
 }
 
 .history {
@@ -70,22 +101,4 @@
     color: #767676;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-}
-
-.line {
-    display: flex;
-    justify-content: space-between;
-    gap: 8px;
-    align-items: center;
-}
-
-.line strong {
-    font-weight: 650;
-    text-transform: capitalize;
-}
-
-.muted {
-    color: #767676;
-    border-color: #e6e6e6;
-    background: #f6f6f6;
 }

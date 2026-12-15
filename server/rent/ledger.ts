@@ -1,35 +1,34 @@
 /**
- * @file Журнал общей аренды. Онлайн-оплаты и сообщений в Telegram здесь нет.
- * Начисление текущего месяца появляется при чтении и при правке списка,
- * отдельный cron и ручная миграция не нужны. Месяцы до декабря 2026
- * и пропущенные прошлые месяцы сами не дописываются.
- * Удалённый месяц записан отдельно: иначе следующее чтение откроет его снова.
- * Деньги без открытого начисления лежат отдельно и тоже входят в цель месяца.
+ * @file Журнал целей студии. Онлайн-оплаты и сообщений в Telegram здесь нет.
+ * Старая цель аренды при первом чтении становится основной постоянной целью.
+ * Новые месячные начисления людям больше не создаются: список — участники,
+ * а платежи падают в общий котёл. Старые отметки в начислениях остаются
+ * в журнале и тоже входят в котёл своего месяца.
  */
 import mongoose from 'mongoose';
 import User from '../models/User';
 import RentContributor from '../models/RentContributor';
-import RentRate from '../models/RentRate';
 import RentTarget from '../models/RentTarget';
 import RentSkippedMonth from '../models/RentSkippedMonth';
 import RentCharge from '../models/RentCharge';
 import RentIncome from '../models/RentIncome';
+import RentGoal from '../models/RentGoal';
 import {
     RENT_LEDGER_START_MONTH,
-    applicableRentRate,
+    allocateRentMonth,
     assembleRentPaymentLog,
-    assessRentMonth,
     isRentAmount,
     isRentMonthKey,
     moscowMonthKey,
     rentDisplayName,
     shiftRentMonth,
-    summarizeRentMonth,
     type RentAdminResponse,
+    type RentGoalKind,
+    type RentGoalView,
     type RentMeResponse,
-    type RentMonthView,
-    type RentRateView,
-    type SetRentRateResult,
+    type RentMonthSummary,
+    type RentPaymentLogEntry,
+    type RentTransferView,
 } from '../../shared/rentLedger';
 
 /**
@@ -63,68 +62,6 @@ const isDuplicateKey = (err: unknown): boolean => (
 );
 
 /**
- * Сумма уже принятых платежей.
- * @param charge Начисление
- * @returns Рубли
- */
-const sumPayments = (charge: { payments?: { amountRubles: number }[] }): number => (
-    (charge.payments ?? []).reduce((sum, payment) => sum + payment.amountRubles, 0)
-);
-
-/**
- * Месяц в ответ API. Id администратора, который принял деньги, наружу не отдаём.
- * @param charge Документ начисления
- * @param now Опорный момент для просрочки
- * @returns Месяц журнала
- */
-const toMonthView = (charge: {
-    month: string;
-    amountDue: number;
-    waived: boolean;
-    payments?: { _id?: unknown; amountRubles: number; recordedAt: Date | string }[];
-}, now: Date): RentMonthView => {
-    const assessed = assessRentMonth({
-        month: charge.month,
-        amountDue: charge.amountDue,
-        paid: sumPayments(charge),
-        waived: charge.waived,
-        now,
-    });
-    return {
-        ...assessed,
-        payments: (charge.payments ?? []).map((payment) => ({
-            id: String(payment._id),
-            amountRubles: payment.amountRubles,
-            recordedAt: new Date(payment.recordedAt).toISOString(),
-        })),
-    };
-};
-
-/**
- * История ставок по возрастанию месяца.
- * @returns Точки ставки
- */
-const loadRates = async (): Promise<RentRateView[]> => {
-    const docs = await RentRate.find().sort({ effectiveMonth: 1 }).lean();
-    return docs.map((doc) => ({
-        effectiveMonth: doc.effectiveMonth,
-        amountRubles: doc.amountRubles,
-    }));
-};
-
-/**
- * История цели студии по возрастанию месяца.
- * @returns Точки цели
- */
-const loadTargets = async (): Promise<RentRateView[]> => {
-    const docs = await RentTarget.find().sort({ effectiveMonth: 1 }).lean();
-    return docs.map((doc) => ({
-        effectiveMonth: doc.effectiveMonth,
-        amountRubles: doc.amountRubles,
-    }));
-};
-
-/**
  * Сохраняет id платежа, если документ записали ещё без него.
  * Иначе каждое чтение выдавало бы новый id и удаление не находило платёж.
  * @param userId Если задан — только начисления этого человека
@@ -156,103 +93,161 @@ const persistPaymentIds = async (userId?: string): Promise<void> => {
 };
 
 /**
- * Проверяет сумму и месяц для доли или цели. Прошлый месяц не переписывается.
- * @param amountRubles Целые рубли
- * @param effectiveMonth Месяц, с которого сумма действует
+ * Переносит историю RentTarget в одну основную цель «Аренда».
+ * Повторный вызов ничего не копирует. Сами документы цели не удаляются.
+ * @returns Ничего. Гонка двух чтений упирается в уникальный индекс основной цели
+ */
+export const ensureRentGoalsMigrated = async (): Promise<void> => {
+    const existing = await RentGoal.exists({ main: true });
+    if (existing) {
+        return;
+    }
+    const targets = await RentTarget.find().sort({ effectiveMonth: 1 }).lean();
+    if (targets.length === 0) {
+        return;
+    }
+    try {
+        await RentGoal.create({
+            title: 'Аренда',
+            kind: 'permanent',
+            main: true,
+            openedMonth: targets[0].effectiveMonth,
+            retiredMonth: null,
+            amounts: targets.map((target) => ({
+                effectiveMonth: target.effectiveMonth,
+                amountRubles: target.amountRubles,
+            })),
+            sortOrder: 0,
+            createdBy: targets[0].setBy,
+        });
+    } catch (err) {
+        if (!isDuplicateKey(err)) {
+            throw err;
+        }
+    }
+};
+
+/**
+ * Все цели по порядку добавления.
+ * @returns Цели для журнала и расчёта котла
+ */
+const loadGoals = async (): Promise<RentGoalView[]> => {
+    const docs = await RentGoal.find().sort({ sortOrder: 1 }).lean();
+    return docs.map((doc) => ({
+        id: String(doc._id),
+        title: doc.title,
+        kind: doc.kind,
+        main: Boolean(doc.main),
+        openedMonth: doc.openedMonth,
+        retiredMonth: doc.retiredMonth || null,
+        amounts: (doc.amounts ?? [])
+            .map((point) => ({
+                effectiveMonth: point.effectiveMonth,
+                amountRubles: point.amountRubles,
+            }))
+            .sort((left, right) => (left.effectiveMonth < right.effectiveMonth ? -1 : 1)),
+        sortOrder: doc.sortOrder ?? 0,
+    }));
+};
+
+/**
+ * Платежи котла: старые отметки в начислениях и отдельные приходы.
+ * Сумма начисления сама по себе деньгами не считается.
+ * @returns Пары месяц и рубли
+ */
+const loadPotPayments = async (): Promise<{ month: string; amountRubles: number }[]> => {
+    const charges = await RentCharge.find().select({ month: 1, payments: 1 }).lean();
+    const incomes = await RentIncome.find().select({ month: 1, amountRubles: 1 }).lean();
+    const rows: { month: string; amountRubles: number }[] = [];
+    for (const charge of charges) {
+        for (const payment of charge.payments ?? []) {
+            rows.push({ month: charge.month, amountRubles: payment.amountRubles });
+        }
+    }
+    for (const income of incomes) {
+        rows.push({ month: income.month, amountRubles: income.amountRubles });
+    }
+    return rows;
+};
+
+/**
+ * Проверяет месяц правки. Прошлый месяц и месяцы до декабря 2026 не меняются.
+ * @param month Ключ YYYY-MM
  * @param now Опорный момент
  * @param pastMessage Текст, если месяц уже прошёл
  */
-const assertUpcomingAmount = (
-    amountRubles: number,
-    effectiveMonth: string,
-    now: Date,
-    pastMessage: string,
-): void => {
-    if (!isRentAmount(amountRubles)) {
-        throw new RentLedgerError(400, 'Укажите сумму в целых рублях');
-    }
-    if (!isRentMonthKey(effectiveMonth)) {
+const assertEditableMonth = (month: string, now: Date, pastMessage: string): void => {
+    if (!isRentMonthKey(month)) {
         throw new RentLedgerError(400, 'Проверьте месяц');
     }
-    if (effectiveMonth < RENT_LEDGER_START_MONTH) {
-        throw new RentLedgerError(400, 'Начисления начинаются с декабря 2026');
+    if (month < RENT_LEDGER_START_MONTH) {
+        throw new RentLedgerError(400, 'Цели начинаются с декабря 2026');
     }
-    if (effectiveMonth < moscowMonthKey(now)) {
+    if (month < moscowMonthKey(now)) {
         throw new RentLedgerError(400, pastMessage);
     }
 };
 
 /**
- * Открывает текущий месяц тем, кто сейчас в списке, если ставка уже есть
- * и месяц не раньше декабря 2026. Повторный вызов второй документ не создаёт.
- * Месяц, который админ удалил, снова не открывается.
- * @param now Опорный момент
- * @returns Сколько новых начислений записано
+ * Журнал платежей из начислений и приходов. Новые сверху.
+ * @param charges Начисления с платежами
+ * @param incomes Приходы котла
+ * @param nameByUser Имена участников
+ * @returns Строки журнала
  */
-export const ensureCurrentCharges = async (now: Date): Promise<number> => {
-    const month = moscowMonthKey(now);
-    if (month < RENT_LEDGER_START_MONTH) {
-        return 0;
-    }
-    const rate = applicableRentRate(await loadRates(), month);
-    if (!rate) {
-        return 0;
-    }
-    const contributors = await RentContributor.find({ active: true }).lean();
-    const skipped = new Set(
-        (await RentSkippedMonth.find({ month }).select({ userId: 1 }).lean())
-            .map((row) => row.userId),
-    );
-    let created = 0;
-    for (const person of contributors) {
-        if (!mongoose.isValidObjectId(person.userId)) {
-            continue;
-        }
-        if (skipped.has(person.userId)) {
-            continue;
-        }
-        const userExists = await User.exists({ _id: person.userId });
-        if (!userExists) {
-            continue;
-        }
-        const existing = await RentCharge.exists({ userId: person.userId, month });
-        if (existing) {
-            continue;
-        }
-        try {
-            await RentCharge.create({
-                userId: person.userId,
-                month,
-                amountDue: rate.amountRubles,
-                payments: [],
-                waived: false,
-            });
-            created += 1;
-        } catch (err) {
-            if (!isDuplicateKey(err)) {
-                throw err;
-            }
-        }
-    }
-    return created;
-};
+const buildPaymentLog = (
+    charges: {
+        userId: string;
+        month: string;
+        payments?: { _id?: unknown; amountRubles: number; recordedAt: Date | string; note?: string }[];
+    }[],
+    incomes: {
+        _id?: unknown;
+        month: string;
+        amountRubles: number;
+        paidOn: Date | string;
+        payerName: string;
+        userId?: string;
+        note?: string;
+    }[],
+    nameByUser: Map<string, string>,
+): RentPaymentLogEntry[] => assembleRentPaymentLog(
+    charges.map((charge) => ({
+        userId: charge.userId,
+        month: charge.month,
+        payerName: nameByUser.get(charge.userId) || 'Без имени',
+        payments: (charge.payments ?? []).map((payment) => ({
+            id: String(payment._id),
+            amountRubles: payment.amountRubles,
+            recordedAt: new Date(payment.recordedAt).toISOString(),
+            note: payment.note ?? '',
+        })),
+    })),
+    incomes.map((income) => ({
+        id: String(income._id),
+        month: income.month,
+        amountRubles: income.amountRubles,
+        paidOn: new Date(income.paidOn).toISOString(),
+        payerName: income.payerName,
+        userId: income.userId || null,
+        note: income.note ?? '',
+    })),
+);
 
 /**
- * Собирает админский журнал. Перед чтением открывает текущий месяц.
+ * Собирает админский журнал. Новых начислений при чтении не создаёт.
  * @param now Опорный момент
- * @returns Журнал всех, кто когда-либо был в списке
+ * @returns Цели, котёл текущего месяца, платежи и участники
  */
 export const getAdminLedger = async (now: Date): Promise<RentAdminResponse> => {
-    await ensureCurrentCharges(now);
+    await ensureRentGoalsMigrated();
     await persistPaymentIds();
     const currentMonth = moscowMonthKey(now);
     const nextMonth = shiftRentMonth(currentMonth, 1) ?? currentMonth;
-    const rates = await loadRates();
-    const rate = applicableRentRate(rates, currentMonth);
-    const targets = await loadTargets();
-    const target = applicableRentRate(targets, currentMonth);
+    const goals = await loadGoals();
     const contributors = await RentContributor.find().lean();
     const charges = await RentCharge.find().lean();
+    const incomes = await RentIncome.find().lean();
     const ids = contributors
         .map((person) => person.userId)
         .filter((id) => mongoose.isValidObjectId(id));
@@ -260,28 +255,14 @@ export const getAdminLedger = async (now: Date): Promise<RentAdminResponse> => {
         .select('first_name last_name username')
         .lean();
     const usersById = new Map(users.map((user) => [String(user._id), user]));
-    const chargesByUser = new Map<string, typeof charges>();
-    for (const charge of charges) {
-        const list = chargesByUser.get(charge.userId) ?? [];
-        list.push(charge);
-        chargesByUser.set(charge.userId, list);
-    }
-
     const rows = contributors.map((person) => {
         const user = usersById.get(person.userId);
-        const months = (chargesByUser.get(person.userId) ?? [])
-            .slice()
-            .sort((left, right) => (left.month < right.month ? 1 : left.month > right.month ? -1 : 0))
-            .map((charge) => toMonthView(charge, now));
-        const outstanding = months.reduce((sum, month) => sum + month.outstanding, 0);
         return {
             userId: person.userId,
             displayName: user ? rentDisplayName(user) : (person.displayName || 'Удалённый пользователь'),
             username: user?.username ?? null,
             active: Boolean(person.active),
             deleted: !user,
-            outstanding,
-            months,
         };
     });
     rows.sort((left, right) => {
@@ -290,46 +271,18 @@ export const getAdminLedger = async (now: Date): Promise<RentAdminResponse> => {
         }
         return left.displayName.localeCompare(right.displayName, 'ru');
     });
-
-    const incomes = await RentIncome.find().lean();
     const nameByUser = new Map(rows.map((person) => [person.userId, person.displayName]));
-    const payments = assembleRentPaymentLog(
-        charges.map((charge) => ({
-            userId: charge.userId,
-            month: charge.month,
-            payerName: nameByUser.get(charge.userId) || 'Без имени',
-            payments: (charge.payments ?? []).map((payment) => ({
-                id: String(payment._id),
-                amountRubles: payment.amountRubles,
-                recordedAt: new Date(payment.recordedAt).toISOString(),
-                note: payment.note ?? '',
-            })),
-        })),
-        incomes.map((income) => ({
-            id: String(income._id),
-            month: income.month,
-            amountRubles: income.amountRubles,
-            paidOn: new Date(income.paidOn).toISOString(),
-            payerName: income.payerName,
-            userId: income.userId || null,
-            note: income.note ?? '',
-        })),
-    );
-    const summary = summarizeRentMonth(
+    const payments = buildPaymentLog(charges, incomes, nameByUser);
+    const summary = allocateRentMonth(
         currentMonth,
-        rows.flatMap((person) => person.months),
-        target?.amountRubles ?? null,
-        incomes,
+        goals,
+        payments.map((payment) => ({ month: payment.month, amountRubles: payment.amountRubles })),
     );
-
     return {
         currentMonth,
         nextMonth,
         ledgerStart: RENT_LEDGER_START_MONTH,
-        rate: rate ? { amountRubles: rate.amountRubles, effectiveMonth: rate.effectiveMonth } : null,
-        rates,
-        target: target ? { amountRubles: target.amountRubles, effectiveMonth: target.effectiveMonth } : null,
-        targets,
+        goals,
         summary,
         payments,
         contributors: rows,
@@ -337,152 +290,265 @@ export const getAdminLedger = async (now: Date): Promise<RentAdminResponse> => {
 };
 
 /**
+ * Свои переводы: старые отметки в начислениях и платежи котла с этим userId.
+ * Заметки и чужие люди в список не входят.
+ * @param userId Id пользователя
+ * @returns Новые сверху
+ */
+const loadOwnTransfers = async (userId: string): Promise<RentTransferView[]> => {
+    const charges = await RentCharge.find({ userId }).select({ month: 1, payments: 1 }).lean();
+    const incomes = await RentIncome.find({ userId }).lean();
+    const transfers: RentTransferView[] = [];
+    for (const charge of charges) {
+        for (const payment of charge.payments ?? []) {
+            transfers.push({
+                id: String(payment._id),
+                month: charge.month,
+                amountRubles: payment.amountRubles,
+                paidOn: new Date(payment.recordedAt).toISOString(),
+            });
+        }
+    }
+    for (const income of incomes) {
+        transfers.push({
+            id: String(income._id),
+            month: income.month,
+            amountRubles: income.amountRubles,
+            paidOn: new Date(income.paidOn).toISOString(),
+        });
+    }
+    transfers.sort((left, right) => {
+        if (left.paidOn !== right.paidOn) {
+            return left.paidOn < right.paidOn ? 1 : -1;
+        }
+        return left.id < right.id ? 1 : -1;
+    });
+    return transfers;
+};
+
+/**
  * Личный журнал. Выборка только по id вызывающего.
+ * Активный участник видит прогресс целей без имён. Чужие платежи не отдаются.
  * @param userId Id пользователя
  * @param now Опорный момент
- * @returns Свои месяцы или пустой ответ, если человек не в аренде
+ * @returns Свои переводы и, если человек в списке, итог месяца
  */
 export const getMyLedger = async (userId: string, now: Date): Promise<RentMeResponse> => {
     const currentMonth = moscowMonthKey(now);
     const membership = await RentContributor.findOne({ userId }).lean();
-    const chargeCount = await RentCharge.countDocuments({ userId });
+    const [chargeCount, incomeCount] = await Promise.all([
+        RentCharge.countDocuments({ userId }),
+        RentIncome.countDocuments({ userId }),
+    ]);
     const active = Boolean(membership?.active);
-    const contributor = active || chargeCount > 0;
+    const contributor = active || chargeCount > 0 || incomeCount > 0;
     if (!contributor) {
         return {
             contributor: false,
             currentMonth,
             active: false,
-            rate: null,
-            months: [],
+            summary: null,
+            transfers: [],
         };
     }
-    if (active) {
-        await ensureCurrentCharges(now);
-    }
+    await ensureRentGoalsMigrated();
     await persistPaymentIds(userId);
-    const charges = await RentCharge.find({ userId }).sort({ month: -1 });
-    const rate = active
-        ? applicableRentRate(await loadRates(), currentMonth)
-        : null;
+    const transfers = await loadOwnTransfers(userId);
+    let summary: RentMonthSummary | null = null;
+    if (active) {
+        summary = allocateRentMonth(currentMonth, await loadGoals(), await loadPotPayments());
+    }
     return {
         contributor: true,
         currentMonth,
         active,
-        rate: rate ? { amountRubles: rate.amountRubles, effectiveMonth: rate.effectiveMonth } : null,
-        months: charges.map((charge) => toMonthView(charge, now)),
+        summary,
+        transfers,
     };
 };
 
 /**
- * Задаёт общую ставку с указанного месяца. Прошлый месяц не переписывается.
- * Месяц без платежей и без списания, который ещё не прошёл, получает новую сумму.
- * @param input Сумма, месяц и кто сохранил
- * @returns Журнал и сколько месяцев остались при прежней сумме
- */
-export const setSharedRate = async (input: {
-    amountRubles: number;
-    effectiveMonth: string;
-    setBy: string;
-    now: Date;
-}): Promise<SetRentRateResult> => {
-    assertUpcomingAmount(
-        input.amountRubles,
-        input.effectiveMonth,
-        input.now,
-        'Прошлый месяц сохраняет прежнюю сумму',
-    );
-    const currentMonth = moscowMonthKey(input.now);
-
-    await RentRate.findOneAndUpdate(
-        { effectiveMonth: input.effectiveMonth },
-        { $set: { amountRubles: input.amountRubles, setBy: input.setBy } },
-        { upsert: true, new: true },
-    );
-
-    const rates = await loadRates();
-    const charges = await RentCharge.find({ month: { $gte: input.effectiveMonth } });
-    let updatedCharges = 0;
-    let keptCharges = 0;
-    for (const charge of charges) {
-        if (charge.month < currentMonth) {
-            continue;
-        }
-        const next = applicableRentRate(rates, charge.month);
-        if (!next || charge.amountDue === next.amountRubles) {
-            continue;
-        }
-        const locked = charge.waived || (charge.payments?.length ?? 0) > 0;
-        if (locked) {
-            keptCharges += 1;
-            continue;
-        }
-        charge.amountDue = next.amountRubles;
-        await charge.save();
-        updatedCharges += 1;
-    }
-
-    return {
-        ledger: await getAdminLedger(input.now),
-        updatedCharges,
-        keptCharges,
-    };
-};
-
-/**
- * Задаёт цель аренды студии целиком с указанного месяца.
- * Доли участников не меняет. Прошлый месяц хранит прежнюю цель.
- * @param input Сумма, месяц и кто сохранил
+ * Добавляет цель. Основная может быть только одна и только постоянная.
+ * @param input Название, сумма, вид и месяц открытия
  * @returns Журнал
  */
-export const setStudioTarget = async (input: {
+export const createGoal = async (input: {
+    title: string;
     amountRubles: number;
-    effectiveMonth: string;
-    setBy: string;
+    kind: RentGoalKind;
+    openedMonth: string;
+    main: boolean;
+    actorId: string;
     now: Date;
 }): Promise<RentAdminResponse> => {
-    assertUpcomingAmount(
-        input.amountRubles,
-        input.effectiveMonth,
-        input.now,
-        'Прошлый месяц сохраняет прежнюю цель',
-    );
-    await RentTarget.findOneAndUpdate(
-        { effectiveMonth: input.effectiveMonth },
-        { $set: { amountRubles: input.amountRubles, setBy: input.setBy } },
-        { upsert: true },
-    );
+    await ensureRentGoalsMigrated();
+    const title = input.title.trim();
+    if (!title || title.length > 80) {
+        throw new RentLedgerError(400, 'Укажите название');
+    }
+    if (!isRentAmount(input.amountRubles)) {
+        throw new RentLedgerError(400, 'Укажите сумму в целых рублях');
+    }
+    if (input.kind !== 'permanent' && input.kind !== 'oneoff') {
+        throw new RentLedgerError(400, 'Проверьте вид цели');
+    }
+    assertEditableMonth(input.openedMonth, input.now, 'Прошлый месяц не меняем');
+    if (input.main) {
+        if (input.kind !== 'permanent') {
+            throw new RentLedgerError(400, 'Основная цель повторяется каждый месяц');
+        }
+        const existing = await RentGoal.exists({ main: true });
+        if (existing) {
+            throw new RentLedgerError(409, 'Основная цель уже есть');
+        }
+    }
+    const last = await RentGoal.findOne().sort({ sortOrder: -1 }).select({ sortOrder: 1 }).lean();
+    const sortOrder = (last?.sortOrder ?? -1) + 1;
+    try {
+        await RentGoal.create({
+            title: title.slice(0, 80),
+            kind: input.kind,
+            main: input.main,
+            openedMonth: input.openedMonth,
+            retiredMonth: null,
+            amounts: [{ effectiveMonth: input.openedMonth, amountRubles: input.amountRubles }],
+            sortOrder,
+            createdBy: input.actorId,
+        });
+    } catch (err) {
+        if (isDuplicateKey(err)) {
+            throw new RentLedgerError(409, 'Основная цель уже есть');
+        }
+        throw err;
+    }
     return getAdminLedger(input.now);
 };
 
 /**
- * Добавляет человека в общий взнос и открывает текущий месяц.
- * До декабря 2026 начисления нет. Без ставки список не пополняется.
- * @param input Кого добавить и списывать ли текущий месяц
+ * Меняет название, сумму или останавливает цель.
+ * Сумма постоянной цели пишется новой точкой и прошлый месяц не трогает.
+ * Аренду остановить нельзя.
+ * @param input Что поменять
+ * @returns Журнал
+ */
+export const updateGoal = async (input: {
+    goalId: string;
+    now: Date;
+    title?: string;
+    amountRubles?: number;
+    effectiveMonth?: string;
+    retiredMonth?: string;
+}): Promise<RentAdminResponse> => {
+    await ensureRentGoalsMigrated();
+    if (!mongoose.isValidObjectId(input.goalId)) {
+        throw new RentLedgerError(400, 'Проверьте цель');
+    }
+    const goal = await RentGoal.findById(input.goalId);
+    if (!goal) {
+        throw new RentLedgerError(404, 'Такой цели нет');
+    }
+    if (input.title != null) {
+        const title = input.title.trim();
+        if (!title) {
+            throw new RentLedgerError(400, 'Укажите название');
+        }
+        goal.title = title.slice(0, 80);
+    }
+    if (input.retiredMonth != null) {
+        if (goal.main) {
+            throw new RentLedgerError(409, 'Аренда остаётся основной целью');
+        }
+        assertEditableMonth(input.retiredMonth, input.now, 'Прошлый месяц не меняем');
+        if (input.retiredMonth < goal.openedMonth) {
+            throw new RentLedgerError(400, 'Проверьте месяц');
+        }
+        goal.retiredMonth = input.retiredMonth;
+    }
+    if (input.amountRubles != null) {
+        if (!isRentAmount(input.amountRubles)) {
+            throw new RentLedgerError(400, 'Укажите сумму в целых рублях');
+        }
+        if (goal.kind === 'oneoff') {
+            if (goal.openedMonth < moscowMonthKey(input.now)) {
+                throw new RentLedgerError(409, 'Сумму разовой цели прошлого месяца не меняем');
+            }
+            goal.amounts = [{ effectiveMonth: goal.openedMonth, amountRubles: input.amountRubles }];
+            goal.markModified('amounts');
+        } else {
+            if (!input.effectiveMonth) {
+                throw new RentLedgerError(400, 'Укажите месяц');
+            }
+            assertEditableMonth(
+                input.effectiveMonth,
+                input.now,
+                'Прошлый месяц сохраняет прежнюю сумму',
+            );
+            if (input.effectiveMonth < goal.openedMonth) {
+                throw new RentLedgerError(400, 'Проверьте месяц');
+            }
+            const amounts = goal.amounts
+                .map((point) => ({
+                    effectiveMonth: point.effectiveMonth,
+                    amountRubles: point.amountRubles,
+                }))
+                .filter((point) => point.effectiveMonth !== input.effectiveMonth);
+            amounts.push({
+                effectiveMonth: input.effectiveMonth,
+                amountRubles: input.amountRubles,
+            });
+            amounts.sort((left, right) => (left.effectiveMonth < right.effectiveMonth ? -1 : 1));
+            goal.amounts = amounts;
+            goal.markModified('amounts');
+        }
+    }
+    await goal.save();
+    return getAdminLedger(input.now);
+};
+
+/**
+ * Удаляет цель, которая ещё не попала в прошлый месяц.
+ * Аренду и уже начавшуюся историю не стирает: такую цель останавливают.
+ * @param input Id цели и опорный момент
+ * @returns Журнал
+ */
+export const deleteGoal = async (input: {
+    goalId: string;
+    now: Date;
+}): Promise<RentAdminResponse> => {
+    if (!mongoose.isValidObjectId(input.goalId)) {
+        throw new RentLedgerError(400, 'Проверьте цель');
+    }
+    const goal = await RentGoal.findById(input.goalId);
+    if (!goal) {
+        throw new RentLedgerError(404, 'Такой цели нет');
+    }
+    if (goal.main) {
+        throw new RentLedgerError(409, 'Аренду не удаляем');
+    }
+    if (goal.openedMonth < moscowMonthKey(input.now)) {
+        throw new RentLedgerError(409, 'Прошлый месяц хранит эту цель');
+    }
+    await goal.deleteOne();
+    return getAdminLedger(input.now);
+};
+
+/**
+ * Добавляет человека в участники целей. Начисление ему не открывается.
+ * @param input Кого добавить
  * @returns Журнал
  */
 export const addContributor = async (input: {
     userId: string;
     actorId: string;
-    waiveCurrentMonth: boolean;
     now: Date;
 }): Promise<RentAdminResponse> => {
     if (!mongoose.isValidObjectId(input.userId)) {
         throw new RentLedgerError(400, 'Некорректный пользователь');
     }
-    const currentMonth = moscowMonthKey(input.now);
-    const rateMonth = currentMonth < RENT_LEDGER_START_MONTH
-        ? RENT_LEDGER_START_MONTH
-        : currentMonth;
-    const rate = applicableRentRate(await loadRates(), rateMonth);
-    if (!rate) {
-        throw new RentLedgerError(409, 'Сначала укажите сумму аренды за месяц');
-    }
     const user = await User.findById(input.userId);
     if (!user) {
         throw new RentLedgerError(404, 'Пользователь не найден');
     }
-
     const displayName = rentDisplayName(user).slice(0, 200);
     const existing = await RentContributor.findOne({ userId: input.userId });
     if (existing?.active) {
@@ -509,28 +575,15 @@ export const addContributor = async (input: {
             throw err;
         }
     }
-
-    await ensureCurrentCharges(input.now);
-    if (input.waiveCurrentMonth && currentMonth >= RENT_LEDGER_START_MONTH) {
-        const charge = await RentCharge.findOne({ userId: input.userId, month: currentMonth });
-        if (charge && !charge.waived && sumPayments(charge) < charge.amountDue) {
-            charge.waived = true;
-            charge.waivedAt = input.now;
-            charge.waivedBy = input.actorId;
-            await charge.save();
-        }
-    }
     return getAdminLedger(input.now);
 };
 
 /**
- * Убирает человека из будущих месяцев.
- * С `eraseHistory` также стирает его начисления, платежи и списания
- * и снимает запрет на месяцы, чтобы повторное добавление снова шло с чистого листа.
- * Пока человек не в списке, чтение журнала эти месяцы не открывает.
+ * Убирает человека из участников. Новых начислений и раньше не будет.
+ * С `eraseHistory` стирает его старые начисления. Платежи котла остаются.
  * @param userId Id пользователя
  * @param now Опорный момент
- * @param eraseHistory Стереть уже открытые месяцы
+ * @param eraseHistory Стереть старые начисления этого человека
  * @returns Журнал
  */
 export const removeContributor = async (
@@ -556,8 +609,8 @@ export const removeContributor = async (
 };
 
 /**
- * Снимает активный взнос при удалении пользователя. Историю месяцев не стирает.
- * Если человека в списке не было, ничего не делает.
+ * Снимает человека со списка при удалении пользователя.
+ * Платежи и старые начисления не стирает.
  * @param userId Id удалённого пользователя
  * @param now Опорный момент
  */
@@ -569,51 +622,6 @@ export const deactivateContributor = async (
         { userId, active: true },
         { $set: { active: false, removedAt: now } },
     );
-};
-
-/**
- * Записывает принятые рубли в начисление. Сумма не больше остатка.
- * Списанный месяц не принимает платёж. Дата по умолчанию — момент отметки.
- * @param input Месяц, сумма и кто отметил
- * @returns Журнал
- */
-export const recordPayment = async (input: {
-    userId: string;
-    month: string;
-    amountRubles: number;
-    actorId: string;
-    now: Date;
-    paidOn?: Date;
-    note?: string;
-}): Promise<RentAdminResponse> => {
-    if (!mongoose.isValidObjectId(input.userId) || !isRentMonthKey(input.month)) {
-        throw new RentLedgerError(400, 'Проверьте участника и месяц');
-    }
-    if (!isRentAmount(input.amountRubles)) {
-        throw new RentLedgerError(400, 'Укажите сумму в целых рублях');
-    }
-    const charge = await RentCharge.findOne({ userId: input.userId, month: input.month });
-    if (!charge) {
-        throw new RentLedgerError(404, 'Начисления за этот месяц нет');
-    }
-    if (charge.waived) {
-        throw new RentLedgerError(409, 'Месяц списан');
-    }
-    const outstanding = Math.max(0, charge.amountDue - sumPayments(charge));
-    if (outstanding <= 0) {
-        throw new RentLedgerError(409, 'Месяц уже оплачен');
-    }
-    if (input.amountRubles > outstanding) {
-        throw new RentLedgerError(409, 'Сумма больше остатка');
-    }
-    charge.payments.push({
-        amountRubles: input.amountRubles,
-        recordedAt: input.paidOn ?? input.now,
-        recordedBy: input.actorId,
-        note: (input.note ?? '').trim().slice(0, 500),
-    });
-    await charge.save();
-    return getAdminLedger(input.now);
 };
 
 /**
@@ -643,11 +651,8 @@ export const parseRentPaidOn = (value: string): Date | null => {
 };
 
 /**
- * Записывает платёж в журнал месяца.
- * Если плательщик есть в базе и у него открыт долг за этот месяц,
- * сумма ложится в начисление, как обычная отметка оплаты.
- * Иначе это отдельный приход: начисление не создаётся.
- * Сумма больше открытого остатка не режется и не делится — как при отметке оплаты.
+ * Записывает платёж в общий котёл месяца. К цели он не привязан
+ * и в старое начисление не кладётся, даже если оно ещё открыто.
  * @param input Кто, за какой месяц, сколько и когда
  * @returns Журнал
  */
@@ -677,7 +682,8 @@ export const recordMovement = async (input: {
     }
     const note = (input.note ?? '').trim().slice(0, 500);
     const paidOn = input.paidOn ?? input.now;
-
+    let storedName = payerName.slice(0, 200);
+    let storedUserId = '';
     if (userId) {
         if (!mongoose.isValidObjectId(userId)) {
             throw new RentLedgerError(400, 'Некорректный пользователь');
@@ -686,38 +692,15 @@ export const recordMovement = async (input: {
         if (!user) {
             throw new RentLedgerError(404, 'Пользователь не найден');
         }
-        const charge = await RentCharge.findOne({ userId, month: input.month });
-        const outstanding = charge ? Math.max(0, charge.amountDue - sumPayments(charge)) : 0;
-        const open = Boolean(charge && !charge.waived && outstanding > 0);
-        if (open) {
-            return recordPayment({
-                userId,
-                month: input.month,
-                amountRubles: input.amountRubles,
-                actorId: input.actorId,
-                now: input.now,
-                paidOn,
-                note,
-            });
-        }
-        await RentIncome.create({
-            month: input.month,
-            amountRubles: input.amountRubles,
-            paidOn,
-            payerName: rentDisplayName(user).slice(0, 200),
-            userId,
-            note,
-            recordedBy: input.actorId,
-        });
-        return getAdminLedger(input.now);
+        storedName = rentDisplayName(user).slice(0, 200);
+        storedUserId = userId;
     }
-
     await RentIncome.create({
         month: input.month,
         amountRubles: input.amountRubles,
         paidOn,
-        payerName: payerName.slice(0, 200),
-        userId: '',
+        payerName: storedName,
+        userId: storedUserId,
         note,
         recordedBy: input.actorId,
     });
@@ -725,8 +708,8 @@ export const recordMovement = async (input: {
 };
 
 /**
- * Удаляет отдельный приход. Начисления и платежи долей не трогает.
- * @param input Id прихода и опорный момент
+ * Удаляет платёж котла. Старые начисления не трогает.
+ * @param input Id платежа и опорный момент
  * @returns Журнал
  */
 export const deleteIncome = async (input: {
@@ -745,39 +728,8 @@ export const deleteIncome = async (input: {
 };
 
 /**
- * Списывает остаток месяца. Уже оплаченный месяц не списывается.
- * Повторный вызов ничего не меняет.
- * @param input Месяц и кто списал
- * @returns Журнал
- */
-export const waiveMonth = async (input: {
-    userId: string;
-    month: string;
-    actorId: string;
-    now: Date;
-}): Promise<RentAdminResponse> => {
-    if (!mongoose.isValidObjectId(input.userId) || !isRentMonthKey(input.month)) {
-        throw new RentLedgerError(400, 'Проверьте участника и месяц');
-    }
-    const charge = await RentCharge.findOne({ userId: input.userId, month: input.month });
-    if (!charge) {
-        throw new RentLedgerError(404, 'Начисления за этот месяц нет');
-    }
-    if (!charge.waived) {
-        if (sumPayments(charge) >= charge.amountDue) {
-            throw new RentLedgerError(409, 'Месяц уже оплачен');
-        }
-        charge.waived = true;
-        charge.waivedAt = input.now;
-        charge.waivedBy = input.actorId;
-        await charge.save();
-    }
-    return getAdminLedger(input.now);
-};
-
-/**
- * Удаляет одну принятую сумму. Остаток и статус месяца считаются заново.
- * Списанный месяц остаётся списанным, уже принятые деньги уменьшаются.
+ * Удаляет одну старую отметку внутри начисления.
+ * Само начисление остаётся, чтобы история месяца не пропадала целиком.
  * @param input Платёж и опорный момент
  * @returns Журнал
  */
@@ -808,44 +760,10 @@ export const deletePayment = async (input: {
 };
 
 /**
- * Удаляет месяц вместе с платежами и списанием.
- * Сначала записывает запрет, чтобы параллельное чтение не создало месяц заново.
- * @param input Участник, месяц и опорный момент
- * @returns Журнал
- */
-export const deleteChargeMonth = async (input: {
-    userId: string;
-    month: string;
-    now: Date;
-}): Promise<RentAdminResponse> => {
-    if (!mongoose.isValidObjectId(input.userId) || !isRentMonthKey(input.month)) {
-        throw new RentLedgerError(400, 'Проверьте участника и месяц');
-    }
-    const charge = await RentCharge.findOne({ userId: input.userId, month: input.month }).select({ _id: 1 });
-    if (!charge) {
-        throw new RentLedgerError(404, 'Начисления за этот месяц нет');
-    }
-    try {
-        await RentSkippedMonth.updateOne(
-            { userId: input.userId, month: input.month },
-            { $setOnInsert: { userId: input.userId, month: input.month } },
-            { upsert: true },
-        );
-    } catch (err) {
-        if (!isDuplicateKey(err)) {
-            throw err;
-        }
-    }
-    await RentCharge.deleteOne({ _id: charge._id });
-    return getAdminLedger(input.now);
-};
-
-/**
- * Стирает начисления, платежи, отдельные приходы и список платящих.
- * Доля каждого и цель студии остаются: после очистки учёт можно начать заново.
- * Сначала уходит список, чтобы чтение не открыло текущий месяц снова.
+ * Стирает платежи, старые начисления и список участников.
+ * Цели остаются. Доля каждого больше не используется и тоже не стирается.
  * @param now Опорный момент
- * @returns Пустой журнал с прежней долей и целью
+ * @returns Журнал без платежей, с прежними целями
  */
 export const resetLedger = async (now: Date): Promise<RentAdminResponse> => {
     await RentContributor.deleteMany({});
