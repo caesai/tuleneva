@@ -1,5 +1,5 @@
 /**
- * @file Участник видит только свой статус аренды и не отмечает чужие платежи.
+ * @file Участник видит цели студии и свои переводы, без чужих платежей и без личной суммы.
  */
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import { render, screen } from '@testing-library/react';
@@ -26,31 +26,28 @@ const ownLedger: RentMeResponse = {
     contributor: true,
     currentMonth: '2027-01',
     active: true,
-    rate: { amountRubles: 10000, effectiveMonth: '2026-12' },
-    months: [
-        {
-            month: '2027-01',
-            amountDue: 10000,
-            paid: 0,
-            outstanding: 10000,
-            status: 'unpaid',
-            overdue: false,
-            dueOn: '2027-01-05',
-            waived: false,
-            payments: [],
-        },
-        {
-            month: '2026-12',
-            amountDue: 10000,
-            paid: 10000,
-            outstanding: 0,
-            status: 'paid',
-            overdue: false,
-            dueOn: '2026-12-05',
-            waived: false,
-            payments: [{ id: 'd'.repeat(24), amountRubles: 10000, recordedAt: '2026-12-03T09:00:00.000Z' }],
-        },
-    ],
+    summary: {
+        month: '2027-01',
+        potRubles: 4000,
+        goals: [{
+            id: 'e'.repeat(24),
+            title: 'Аренда',
+            kind: 'permanent',
+            main: true,
+            amountRubles: 50000,
+            coveredRubles: 4000,
+            remainingRubles: 46000,
+        }],
+        goalsTotalRubles: 50000,
+        incomeRubles: 0,
+        stillNeededRubles: 46000,
+    },
+    transfers: [{
+        id: 'd'.repeat(24),
+        month: '2026-12',
+        amountRubles: 10000,
+        paidOn: '2026-12-03T09:00:00.000Z',
+    }],
 };
 
 describe('RentPage', () => {
@@ -58,7 +55,7 @@ describe('RentPage', () => {
         vi.mocked(APIGetMyRent).mockReset();
     });
 
-    it('показывает свою сумму, срок и историю и не даёт отметить оплату', async () => {
+    it('показывает цели и свой перевод и не показывает личную сумму к оплате', async () => {
         vi.mocked(APIGetMyRent).mockResolvedValue({
             ok: true,
             json: async () => ownLedger,
@@ -69,18 +66,18 @@ describe('RentPage', () => {
             </MemoryRouter>,
         );
 
-        expect(await screen.findByText('10 000 ₽')).toBeInTheDocument();
-        expect(screen.queryByText('Сумму отмечает администратор студии.')).not.toBeInTheDocument();
-        expect(screen.getByText('К оплате')).toBeInTheDocument();
-        expect(screen.getByText(/до 5 января 2027/)).toBeInTheDocument();
-        expect(screen.getByText('История')).toBeInTheDocument();
-        expect(screen.getByText('Оплачено')).toBeInTheDocument();
+        expect(await screen.findByText('Вы в списке участников.')).toBeInTheDocument();
+        expect(screen.getByText('4 000 ₽ из 50 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText('Доход 0 ₽')).toBeInTheDocument();
+        expect(screen.getByText('До целей ещё 46 000 ₽')).toBeInTheDocument();
+        expect(screen.getByText('Ваши переводы')).toBeInTheDocument();
+        expect(screen.getByText(/10 000 ₽/)).toBeInTheDocument();
+        expect(screen.queryByText('К оплате')).not.toBeInTheDocument();
+        expect(screen.queryByText('Оплачено')).not.toBeInTheDocument();
+        expect(screen.queryByText(/до 5 /)).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Оплачено' })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: /Удалить/ })).not.toBeInTheDocument();
-        expect(screen.queryByRole('button', { name: 'Очистить журнал' })).not.toBeInTheDocument();
-        expect(screen.queryByText(/цель/i)).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Записать платёж' })).not.toBeInTheDocument();
         expect(screen.queryByText('Борис')).not.toBeInTheDocument();
-        expect(screen.queryByText(/чуж/i)).not.toBeInTheDocument();
     });
 
     it('человеку вне списка не показывает суммы', async () => {
@@ -90,8 +87,8 @@ describe('RentPage', () => {
                 contributor: false,
                 currentMonth: '2026-12',
                 active: false,
-                rate: null,
-                months: [],
+                summary: null,
+                transfers: [],
             }),
         } as Response);
         render(
@@ -100,8 +97,9 @@ describe('RentPage', () => {
             </MemoryRouter>,
         );
 
-        expect(await screen.findByText(/не участвуете в оплате аренды/)).toBeInTheDocument();
-        expect(screen.queryByText('10 000 ₽')).not.toBeInTheDocument();
+        expect(await screen.findByText(/не в списке участников/)).toBeInTheDocument();
+        expect(screen.queryByText(/₽/)).not.toBeInTheDocument();
         expect(screen.queryByText('Борис')).not.toBeInTheDocument();
+        expect(screen.queryByText('Доход')).not.toBeInTheDocument();
     });
 });

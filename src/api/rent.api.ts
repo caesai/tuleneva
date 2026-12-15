@@ -1,6 +1,6 @@
 /**
- * @file Журнал аренды. Участник ходит в `/api/rent/me`, админ — в `/api/rent/admin`.
- * Оплаты онлайн нет: админ записывает, кто сколько перевёл, и может удалить платёж.
+ * @file Журнал студии. Участник ходит в `/api/rent/me`, админ — в `/api/rent/admin`.
+ * Оплаты онлайн нет: админ записывает перевод в общий котёл и может удалить платёж.
  */
 import { DEV_URL, getAuthHeaders } from '@/api/base.api.ts';
 
@@ -23,7 +23,7 @@ export const readRentError = async (response: Response, fallback: string): Promi
 };
 
 /**
- * Свой журнал аренды. Чужих месяцев в ответе нет.
+ * Свой журнал. Чужих платежей в ответе нет.
  * @returns Ответ GET /api/rent/me. 401 без сессии.
  */
 export const APIGetMyRent = async (): Promise<Response> => (
@@ -34,7 +34,7 @@ export const APIGetMyRent = async (): Promise<Response> => (
 );
 
 /**
- * Журнал всех участников аренды.
+ * Журнал целей, платежей и участников.
  * @returns Ответ GET /api/rent/admin. 403, если роль не admin и не super_admin.
  */
 export const APIGetRentAdmin = async (): Promise<Response> => (
@@ -45,29 +45,65 @@ export const APIGetRentAdmin = async (): Promise<Response> => (
 );
 
 /**
- * Сохраняет общую сумму с указанного месяца.
- * @param body Рубли и месяц YYYY-MM
- * @returns Ответ PUT /api/rent/admin/rate
+ * Добавляет цель. Основная может быть только постоянной.
+ * @param body Название, сумма, вид и месяц открытия
+ * @returns Ответ POST /api/rent/admin/goals
  */
-export const APISetRentRate = async (body: {
+export const APICreateRentGoal = async (body: {
+    title: string;
     amountRubles: number;
-    effectiveMonth: string;
+    kind: 'permanent' | 'oneoff';
+    openedMonth: string;
+    main?: boolean;
 }): Promise<Response> => (
-    fetch(`${rentUrl}/admin/rate`, {
-        method: 'PUT',
+    fetch(`${rentUrl}/admin/goals`, {
+        method: 'POST',
         headers: getAuthHeaders(),
         body: JSON.stringify(body),
     })
 );
 
 /**
- * Добавляет человека в общий взнос.
- * @param body Id пользователя и нужно ли сразу списать текущий месяц
+ * Меняет сумму, название или останавливает цель.
+ * @param goalId Id цели
+ * @param body Что сохранить. Прошлый месяц сервер не примет
+ * @returns Ответ PATCH /api/rent/admin/goals/:goalId
+ */
+export const APIUpdateRentGoal = async (
+    goalId: string,
+    body: {
+        title?: string;
+        amountRubles?: number;
+        effectiveMonth?: string;
+        retiredMonth?: string;
+    },
+): Promise<Response> => (
+    fetch(`${rentUrl}/admin/goals/${goalId}`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify(body),
+    })
+);
+
+/**
+ * Удаляет цель, которая ещё не вошла в прошлый месяц.
+ * @param goalId Id цели
+ * @returns Ответ DELETE /api/rent/admin/goals/:goalId
+ */
+export const APIDeleteRentGoal = async (goalId: string): Promise<Response> => (
+    fetch(`${rentUrl}/admin/goals/${goalId}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+    })
+);
+
+/**
+ * Добавляет человека в участники целей.
+ * @param body Id пользователя
  * @returns Ответ POST /api/rent/admin/contributors
  */
 export const APIAddRentContributor = async (body: {
     userId: string;
-    waiveCurrentMonth?: boolean;
 }): Promise<Response> => (
     fetch(`${rentUrl}/admin/contributors`, {
         method: 'POST',
@@ -77,10 +113,10 @@ export const APIAddRentContributor = async (body: {
 );
 
 /**
- * Убирает человека из будущих месяцев.
- * С `eraseHistory` также стирает его начисления, платежи и списания.
+ * Убирает человека из участников.
+ * С `eraseHistory` также стирает его старые начисления, но не платежи котла.
  * @param userId Id пользователя
- * @param options Оставить историю или стереть её
+ * @param options Оставить старые начисления или стереть их
  * @returns Ответ DELETE /api/rent/admin/contributors/:userId
  */
 export const APIRemoveRentContributor = async (
@@ -95,24 +131,8 @@ export const APIRemoveRentContributor = async (
 );
 
 /**
- * Сохраняет цель аренды студии целиком с указанного месяца.
- * @param body Рубли и месяц YYYY-MM
- * @returns Ответ PUT /api/rent/admin/target
- */
-export const APISetRentTarget = async (body: {
-    amountRubles: number;
-    effectiveMonth: string;
-}): Promise<Response> => (
-    fetch(`${rentUrl}/admin/target`, {
-        method: 'PUT',
-        headers: getAuthHeaders(),
-        body: JSON.stringify(body),
-    })
-);
-
-/**
- * Удаляет одну принятую сумму. Остаток месяца пересчитывается на сервере.
- * @param userId Id участника
+ * Удаляет одну старую отметку внутри начисления.
+ * @param userId Id человека
  * @param month Месяц YYYY-MM
  * @param paymentId Id платежа
  * @returns Ответ DELETE .../payments/:paymentId
@@ -129,20 +149,7 @@ export const APIDeleteRentPayment = async (
 );
 
 /**
- * Удаляет месяц вместе с платежами и списанием.
- * @param userId Id участника
- * @param month Месяц YYYY-MM
- * @returns Ответ DELETE .../charges/:userId/:month
- */
-export const APIDeleteRentMonth = async (userId: string, month: string): Promise<Response> => (
-    fetch(`${rentUrl}/admin/charges/${userId}/${month}`, {
-        method: 'DELETE',
-        headers: getAuthHeaders(),
-    })
-);
-
-/**
- * Очищает начисления, платежи, отдельные приходы и список платящих. Доля и цель остаются.
+ * Очищает платежи, старые начисления и список участников. Цели остаются.
  * @returns Ответ POST /api/rent/admin/reset
  */
 export const APIResetRentLedger = async (): Promise<Response> => (
@@ -154,7 +161,7 @@ export const APIResetRentLedger = async (): Promise<Response> => (
 );
 
 /**
- * Записывает платёж за месяц: в открытый долг участника или отдельным приходом.
+ * Записывает платёж в общий котёл месяца.
  * @param body Месяц, сумма и либо userId, либо имя. Дата и заметка необязательны
  * @returns Ответ POST /api/rent/admin/payments. 403, если роль не admin и не super_admin
  */
@@ -174,46 +181,13 @@ export const APIRecordRentMovement = async (body: {
 );
 
 /**
- * Удаляет отдельный приход, который не лежит в начислении.
- * @param paymentId Id прихода
+ * Удаляет платёж котла.
+ * @param paymentId Id платежа
  * @returns Ответ DELETE /api/rent/admin/income/:paymentId
  */
 export const APIDeleteRentIncome = async (paymentId: string): Promise<Response> => (
     fetch(`${rentUrl}/admin/income/${paymentId}`, {
         method: 'DELETE',
         headers: getAuthHeaders(),
-    })
-);
-
-/**
- * Отмечает принятую сумму. Полная оплата — это весь остаток.
- * @param userId Id участника
- * @param month Месяц YYYY-MM
- * @param amountRubles Целые рубли, не больше остатка
- * @returns Ответ POST .../payments
- */
-export const APIRecordRentPayment = async (
-    userId: string,
-    month: string,
-    amountRubles: number,
-): Promise<Response> => (
-    fetch(`${rentUrl}/admin/charges/${userId}/${month}/payments`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: JSON.stringify({ amountRubles }),
-    })
-);
-
-/**
- * Списывает остаток месяца.
- * @param userId Id участника
- * @param month Месяц YYYY-MM
- * @returns Ответ POST .../waive
- */
-export const APIWaiveRentMonth = async (userId: string, month: string): Promise<Response> => (
-    fetch(`${rentUrl}/admin/charges/${userId}/${month}/waive`, {
-        method: 'POST',
-        headers: getAuthHeaders(),
-        body: '{}',
     })
 );
