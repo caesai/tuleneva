@@ -28,6 +28,8 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type AuthUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const mpeg = Buffer.concat([
@@ -181,7 +183,7 @@ class ExplodingStorage extends MemoryObjectStorage {
 }
 
 describe('album zip download', () => {
-    let app;
+    let app: TestApp;
     let storage: MemoryObjectStorage;
 
     beforeAll(async () => {
@@ -200,7 +202,7 @@ describe('album zip download', () => {
     });
 
     const upload = (
-        user,
+        user: AuthUser,
         fields: { title: string; credits?: string },
         audio: Buffer = mpeg,
     ) => request(app)
@@ -210,7 +212,7 @@ describe('album zip download', () => {
         .field('credits', fields.credits ?? 'Анна')
         .attach('audio', audio, 'track.mp3');
 
-    const publishTrack = (user, id: string) => request(app)
+    const publishTrack = (user: AuthUser, id: string) => request(app)
         .post(`/api/music/tracks/${id}/publish`)
         .set(authHeader(user));
 

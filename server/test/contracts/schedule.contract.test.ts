@@ -17,10 +17,11 @@ import {
     createTestApp,
     disconnectTestDb,
     seedUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 describe('schedule API contracts', () => {
-    let app;
+    let app: TestApp;
     const date = '15/06/2030';
 
     beforeAll(async () => {

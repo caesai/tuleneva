@@ -20,6 +20,8 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type AuthUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(32, 1)]);
@@ -29,7 +31,7 @@ jpeg[1] = 0xd8;
 jpeg[2] = 0xff;
 
 describe('music collections', () => {
-    let app;
+    let app: TestApp;
     let storage: MemoryObjectStorage;
 
     beforeAll(async () => {
@@ -46,14 +48,14 @@ describe('music collections', () => {
         app = createTestApp({ objectStorage: storage });
     });
 
-    const upload = (user, title: string) => request(app)
+    const upload = (user: AuthUser, title: string) => request(app)
         .post('/api/music/tracks')
         .set(authHeader(user))
         .field('title', title)
         .field('credits', 'Студия')
         .attach('audio', mp3, `${title}.mp3`);
 
-    const publishTrack = (user, id: string) => request(app)
+    const publishTrack = (user: AuthUser, id: string) => request(app)
         .post(`/api/music/tracks/${id}/publish`)
         .set(authHeader(user));
 
@@ -133,7 +135,7 @@ describe('music collections', () => {
                 trackIds: [day.body.track.id, night.body.track.id, draft.body.track.id],
             });
         expect(ordered.status).toBe(200);
-        expect(ordered.body.collection.tracks.map((track) => track.title)).toEqual(['День', 'Ночь', 'Черновик']);
+        expect(ordered.body.collection.tracks.map((track: { title: string }) => track.title)).toEqual(['День', 'Ночь', 'Черновик']);
 
         const moved = await request(app)
             .put(`/api/music/admin/collections/${otherId}/tracks`)
@@ -144,8 +146,8 @@ describe('music collections', () => {
         const first = await request(app)
             .get('/api/music/admin/collections')
             .set(authHeader(superAdmin));
-        const north = first.body.collections.find((item) => item.id === albumId);
-        expect(north.tracks.map((track) => track.title)).toEqual(['День', 'Черновик']);
+        const north = first.body.collections.find((item: { id: string; tracks: Array<{ title: string }> }) => item.id === albumId);
+        expect(north.tracks.map((track: { title: string }) => track.title)).toEqual(['День', 'Черновик']);
 
         await request(app)
             .put(`/api/music/admin/collections/${playlistId}/tracks`)
@@ -295,7 +297,7 @@ describe('music collections', () => {
         failedCover[3] = 0x47;
         failedCover[8] = 5;
         const originalSave = MusicCollection.prototype.save;
-        MusicCollection.prototype.save = function saveFails(this: { _id?: { toString(): string } }, ...args) {
+        MusicCollection.prototype.save = function saveFails(this: { _id?: { toString(): string } }, ...args: Parameters<typeof originalSave>) {
             if (String(this._id) === id) {
                 return Promise.reject(new Error('simulated save failure'));
             }

@@ -9,6 +9,7 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type TestApp,
 } from '../helpers/testApp';
 import { loadHoursForDate, loadMyRehearsals } from '../../telegram/createBot';
 import { formatDayBookings, formatMyBookings } from '../../telegram/scheduleMessages';
@@ -17,7 +18,7 @@ import { formatDayBookings, formatMyBookings } from '../../telegram/scheduleMess
  * HTTP /api/hours режет PII. Ответ бота в чат — только интервалы, без имени.
  */
 describe('day-read parity HTTP vs bot', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -125,14 +126,14 @@ describe('day-read parity HTTP vs bot', () => {
             username: 'early_other',
             first_name: 'Early',
         });
-        const slot = (userId, username) => ({
+        const slot = (userId: { toString(): string }, username: string) => ({
             hour: '12:00',
             userId: String(userId),
             username,
             band_name: username === 'late_mine' ? 'Late Band' : 'Early Band',
             rehearsalType: 'rehearsal',
         });
-        const at = (date) => moment.utc(date, 'DD/MM/YYYY').startOf('day').toDate();
+        const at = (date: string) => moment.utc(date, 'DD/MM/YYYY').startOf('day').toDate();
         await Rehearsal.create({ date: at('01/07/2030'), hours: [slot(other._id, 'early_other')] });
         await Rehearsal.create({ date: at('02/07/2030'), hours: [slot(other._id, 'early_other')] });
         await Rehearsal.create({ date: at('03/07/2030'), hours: [slot(mine._id, 'late_mine')] });

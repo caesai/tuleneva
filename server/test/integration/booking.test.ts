@@ -10,13 +10,14 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type TestApp,
 } from '../helpers/testApp';
 
 /**
  * Интеграционные тесты бронирования: атомарность одного часа.
  */
 describe('booking integration', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -58,7 +59,7 @@ describe('booking integration', () => {
         expect(docs).toHaveLength(1);
         const slotsAt1400 = docs[0].hours.filter((h) => h.hour === '14:00');
         expect(slotsAt1400).toHaveLength(1);
-        expect(String(slotsAt1400[0].userId)).toBe(String(winner.body.hours.find((h) => h.hour === '14:00').userId));
+        expect(String(slotsAt1400[0].userId)).toBe(String(winner.body.hours.find((h: { hour: string; userId: string }) => h.hour === '14:00').userId));
     });
 
     it('books without a band name', async () => {

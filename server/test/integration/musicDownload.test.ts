@@ -16,6 +16,8 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type AuthUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const mpeg = Buffer.concat([
@@ -90,7 +92,7 @@ const expectDownloadLayout = (
 };
 
 describe('music download', () => {
-    let app;
+    let app: TestApp;
     let storage: MemoryObjectStorage;
 
     beforeAll(async () => {
@@ -108,7 +110,7 @@ describe('music download', () => {
     });
 
     const upload = (
-        user,
+        user: AuthUser,
         fields: { title?: string; credits?: string } = {},
         audio: Buffer = taggedSource(),
     ) => request(app)
@@ -118,7 +120,7 @@ describe('music download', () => {
         .field('credits', fields.credits ?? 'Анна Петрова')
         .attach('audio', audio, 'night.mp3');
 
-    const publish = (user, id: string) => request(app)
+    const publish = (user: AuthUser, id: string) => request(app)
         .post(`/api/music/tracks/${id}/publish`)
         .set(authHeader(user));
 

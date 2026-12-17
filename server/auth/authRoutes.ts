@@ -95,7 +95,7 @@ const createAuthRouter = ({
     const emailForgotLimit = createPresetRateLimiter('emailForgot');
     const emailResetLimit = createPresetRateLimiter('emailReset');
 
-    const noCache = (res) => {
+    const noCache = (res: express.Response) => {
         res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
         res.set('Pragma', 'no-cache');
     };

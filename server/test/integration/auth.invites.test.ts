@@ -10,11 +10,12 @@ import {
     seedUser,
     authHeader,
     BOT_TOKEN,
+    type TestApp,
 } from '../helpers/testApp';
 import { buildInitData } from '../fixtures/buildInitData';
 
 describe('invite integration', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();

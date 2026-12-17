@@ -5,10 +5,11 @@ import {
     connectTestDb,
     disconnectTestDb,
     createTestApp,
+    type TestApp,
 } from '../helpers/testApp';
 
 describe('GET /api/health', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();

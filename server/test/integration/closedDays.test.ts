@@ -15,12 +15,14 @@ import {
     createTestApp,
     disconnectTestDb,
     seedUser,
+    type AuthUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const date = '15/06/2030';
 
 describe('closed studio days', () => {
-    let app;
+    let app: TestApp;
     const notifyUser = vi.fn(async (_telegramId: number, _message: string) => {});
     const notifyAdmins = vi.fn(async (_message: string) => {});
     const broadcastUpdate = vi.fn();
@@ -48,7 +50,7 @@ describe('closed studio days', () => {
      * @param hour Час
      * @returns Ответ POST /api/book
      */
-    const bookHour = (user, day: string, hour: string) => request(app)
+    const bookHour = (user: AuthUser, day: string, hour: string) => request(app)
         .post('/api/book')
         .set(authHeader(user))
         .send({ date: day, hours: [hour], rehearsalType: 'rehearsal' });

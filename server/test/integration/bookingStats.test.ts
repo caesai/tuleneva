@@ -16,10 +16,11 @@ import {
     createTestApp,
     disconnectTestDb,
     seedUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 describe('booking stats', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -42,7 +43,7 @@ describe('booking stats', () => {
      * @param rehearsalType Тип
      * @returns Элемент hours
      */
-    const hourSlot = (hour, userId, username, rehearsalType) => ({
+    const hourSlot = (hour: string, userId: string, username: string, rehearsalType: string) => ({
         hour,
         userId,
         username,
