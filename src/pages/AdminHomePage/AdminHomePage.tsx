@@ -5,7 +5,7 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
-import { CalendarIcon, MusicNoteIcon, PeopleIcon, RentIcon } from '@/components/Icons/Icons.tsx';
+import { CalendarIcon, ChartIcon, MusicNoteIcon, PeopleIcon, RentIcon } from '@/components/Icons/Icons.tsx';
 import { useAuth } from '@/hooks/useAuth.ts';
 import css from './AdminHomePage.module.css';
 
@@ -47,6 +47,13 @@ const CARDS: AdminNavCard[] = [
         title: 'Музыка',
         description: 'Записи, альбомы и плейлисты',
         Icon: MusicNoteIcon,
+        superOnly: true,
+    },
+    {
+        to: '/admin/stats',
+        title: 'Статистика',
+        description: 'Прослушивания, скачивания и источники',
+        Icon: ChartIcon,
         superOnly: true,
     },
 ];

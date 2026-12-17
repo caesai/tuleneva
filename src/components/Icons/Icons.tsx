@@ -482,6 +482,20 @@ export const UserIcon: React.FC<IconProps> = ({ className }) => (
 );
 
 /**
+ * Столбцы сводки. Плитка статистики.
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const ChartIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <path d="M4 19.25h16" />
+        <path d="M7.25 19.25v-6.5" />
+        <path d="M12 19.25V6.75" />
+        <path d="M16.75 19.25v-3.5" />
+    </LineIcon>
+);
+
+/**
  * Альбом: конверт и отверстие.
  * @param props.className Размер
  * @returns SVG

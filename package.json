@@ -25,6 +25,7 @@
     "@emotion/styled": "^11.14.1",
     "@mui/lab": "^7.0.1-beta.21",
     "@mui/material": "^7.3.11",
+    "@mui/x-charts": "^8.29.3",
     "@mui/x-date-pickers": "^8.15.0",
     "@telegram-apps/react-router-integration": "^1.0.1",
     "@telegram-apps/sdk-react": "^3.3.9",

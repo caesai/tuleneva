@@ -290,43 +290,48 @@ describe('music events', () => {
         expect(stats.status).toBe(200);
         expect(stats.headers['cache-control']).toBe('no-store');
         const body = MusicStatsResponseSchema.parse(stats.body);
-        expect(body.days).toBe(7);
-        expect(body.summary.plays).toBe(2);
-        expect(body.summary.completes).toBe(1);
-        expect(body.summary.shares).toBe(1);
-        expect(body.summary.downloads).toBe(0);
-        expect(body.summary.topSources).toEqual([
+        expect(body.period.kind).toBe('7d');
+        expect(body.period.granularity).toBe('day');
+        expect(body.summary).toEqual({ plays: 2, completes: 1, shares: 1, downloads: 0 });
+        expect(body.sources).toEqual([
             { source: '', count: 1 },
             { source: 'instagram', count: 1 },
         ]);
-        expect(body.summary.topTracks).toEqual([
-            { trackId: night, title: 'Ночь', plays: 1 },
-            { trackId: dawn, title: 'Рассвет', plays: 1 },
-        ]);
-        expect(body.tracks[night]).toEqual({
-            plays7d: 1,
-            playsAll: 2,
-            completes7d: 1,
-            completesAll: 1,
-            downloads7d: 0,
-            downloadsAll: 0,
+        expect(body.tracks.map((row) => row.trackId)).toEqual([night, dawn]);
+        expect(body.tracks[0]).toMatchObject({
+            title: 'Ночь',
+            credits: 'Север',
+            albumTitle: null,
+            published: true,
+            plays: 1,
+            completes: 1,
+            downloads: 0,
+            shares: 0,
         });
-        expect(body.tracks[dawn]).toMatchObject({
-            plays7d: 1,
-            playsAll: 1,
-            completes7d: 0,
-            downloads7d: 0,
-            downloadsAll: 0,
+        expect(body.tracks[1]).toMatchObject({
+            title: 'Рассвет',
+            plays: 1,
+            completes: 0,
+            downloads: 0,
+            shares: 0,
         });
-        expect(body.albums[albumId]).toEqual({
-            plays7d: 1,
-            playsAll: 2,
-            completes7d: 1,
-            completesAll: 1,
-        });
-        expect(body.playlists[playlistId]).toMatchObject({ plays7d: 1, playsAll: 1 });
+        expect(body.timeline).toHaveLength(7);
+        expect(body.timeline.reduce((sum, bucket) => sum + bucket.plays, 0)).toBe(2);
         expect(JSON.stringify(body)).not.toContain(session);
+        expect(JSON.stringify(body)).not.toContain(albumId);
         expect(body).not.toHaveProperty('userId');
+        expect(body).not.toHaveProperty('albums');
+        expect(body).not.toHaveProperty('playlists');
+
+        const all = await request(app)
+            .get('/api/music/admin/stats')
+            .query({ period: 'all' })
+            .set(authHeader(owner));
+        const allBody = MusicStatsResponseSchema.parse(all.body);
+        expect(allBody.period.kind).toBe('all');
+        expect(allBody.period.from).toBeNull();
+        expect(allBody.summary.plays).toBe(3);
+        expect(allBody.tracks.find((row) => row.trackId === night)?.plays).toBe(2);
 
         await MusicEvent.init();
         const keys = (await MusicEvent.collection.indexes()).map((index) => JSON.stringify(index.key));

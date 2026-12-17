@@ -2,6 +2,7 @@
  * @file Маршруты приложения. Ленивые страницы при битом чанке обновляются один раз.
  * /admin — плитки разделов. Список людей на /admin/users.
  * Сводка броней живёт отдельно от журнала аренды.
+ * Статистика музыки — /admin/stats, графики не входят в первый чанк /music и /app.
  */
 import React, { useEffect, useState, Suspense } from 'react';
 import { lazyWithRetry } from '@/boot/lazyWithRetry.ts';
@@ -52,6 +53,10 @@ const MusicCollectionPage = lazyWithRetry(() =>
 
 const AdminMusicPage = lazyWithRetry(() =>
     import('@/pages/AdminMusicPage/AdminMusicPage.tsx').then((m) => ({ default: m.AdminMusicPage })),
+);
+
+const AdminStatsPage = lazyWithRetry(() =>
+    import('@/pages/AdminStatsPage/AdminStatsPage.tsx').then((m) => ({ default: m.AdminStatsPage })),
 );
 
 const AdminRentPage = lazyWithRetry(() =>
@@ -312,6 +317,14 @@ const App: React.FC = () => {
                                     element={
                                         <AdminRoute>
                                             <AdminMusicPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/stats"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminStatsPage />
                                         </AdminRoute>
                                     }
                                 />

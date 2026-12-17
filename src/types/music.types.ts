@@ -65,39 +65,58 @@ export interface IMusicCatalog {
     singles: IMusicTrack[];
 }
 
-/** Прослушивания одной записи, альбома или плейлиста. */
-export interface IMusicItemStats {
-    plays7d: number;
-    playsAll: number;
-    completes7d: number;
-    completesAll: number;
+/** Период сводки на /admin/stats. */
+export type TMusicStatsPeriod = '7d' | '30d' | 'month' | 'all';
+
+/** Окно, которое вернул сервер. Сутки и месяц — календарь Москвы. */
+export interface IMusicStatsPeriod {
+    kind: TMusicStatsPeriod;
+    /** Есть только у месяца. */
+    month?: string;
+    /** Начало, включительно. null — всё время, нижней границы нет. */
+    from: string | null;
+    /** Конец окна. Для 7d, 30d и месяца этот миг не входит. */
+    to: string;
+    granularity: 'day' | 'month';
 }
 
-/**
- * Счётчики записи. Скачивания — то же окно 7 дней и всё время, что у прослушиваний.
- * У альбома и плейлиста этих полей нет: скачивание пишется только на запись.
- */
-export interface IMusicTrackStats extends IMusicItemStats {
-    downloads7d: number;
-    downloadsAll: number;
+/** Четыре счётчика суток, месяца или записи. */
+export interface IMusicStatsTotals {
+    plays: number;
+    completes: number;
+    downloads: number;
+    shares: number;
+}
+
+/** Одна точка шкалы. */
+export interface IMusicStatsBucket extends IMusicStatsTotals {
+    bucket: string;
+    label: string;
+}
+
+/** Откуда открыли запись. Пустая строка — заход без метки. */
+export interface IMusicStatsSource {
+    source: string;
+    count: number;
+}
+
+/** Запись за выбранный период. */
+export interface IMusicStatsTrack extends IMusicStatsTotals {
+    trackId: string;
+    title: string;
+    credits: string;
+    albumTitle: string | null;
+    published: boolean;
 }
 
 /**
  * Сводка для супер-админа. Сессий и userId здесь нет.
- * `source` пустой — заходы без метки.
- * `downloads` — успешные скачивания за те же 7 дней, что и `plays`.
+ * `sources` считает только прослушивания, не скачивания и не шаринг.
  */
 export interface IMusicStats {
-    days: 7;
-    summary: {
-        plays: number;
-        completes: number;
-        shares: number;
-        downloads: number;
-        topSources: { source: string; count: number }[];
-        topTracks: { trackId: string; title: string; plays: number }[];
-    };
-    tracks: Record<string, IMusicTrackStats>;
-    albums: Record<string, IMusicItemStats>;
-    playlists: Record<string, IMusicItemStats>;
+    period: IMusicStatsPeriod;
+    summary: IMusicStatsTotals;
+    timeline: IMusicStatsBucket[];
+    sources: IMusicStatsSource[];
+    tracks: IMusicStatsTrack[];
 }

@@ -1,7 +1,6 @@
 /**
  * @file Библиотека музыки супер-админа: треки, альбомы и плейлисты отдельными списками.
- * Сверху сводка прослушиваний и скачиваний за 7 дней со значком ноты, в строках — счётчики.
- * Сервер пускает только super_admin.
+ * Сводка прослушиваний живёт на /admin/stats. Сервер пускает только super_admin.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -12,7 +11,6 @@ import {
     deleteMusicTrack,
     fetchManageCollections,
     fetchManageTracks,
-    fetchMusicStats,
     fetchTrackBlob,
     publishCollection,
     publishMusicTrack,
@@ -43,13 +41,7 @@ import { Bone } from '@/components/Skeleton/Bone.tsx';
 import { LibrarySkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { useAuth } from '@/hooks/useAuth.ts';
-import type {
-    IMusicCollection,
-    IMusicItemStats,
-    IMusicStats,
-    IMusicTrack,
-    IMusicTrackStats,
-} from '@/types/music.types.ts';
+import type { IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
 import css from './AdminMusicPage.module.css';
 
 type LibraryTab = 'tracks' | 'albums' | 'playlists';
@@ -105,70 +97,6 @@ const EMPTY_COPY: Record<LibraryTab, string> = {
     tracks: 'Пока нет записей.',
     albums: 'Пока нет альбомов.',
     playlists: 'Пока нет плейлистов.',
-};
-
-const ZERO_STATS: IMusicItemStats = {
-    plays7d: 0,
-    playsAll: 0,
-    completes7d: 0,
-    completesAll: 0,
-};
-
-/**
- * «1 прослушивание», «2 прослушивания», «5 прослушиваний».
- * @param count Число
- * @returns Подпись
- */
-const playsLabel = (count: number): string => {
-    const mod10 = count % 10;
-    const mod100 = count % 100;
-    if (mod10 === 1 && mod100 !== 11) {
-        return `${count} прослушивание`;
-    }
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-        return `${count} прослушивания`;
-    }
-    return `${count} прослушиваний`;
-};
-
-/**
- * «1 скачивание», «2 скачивания», «5 скачиваний».
- * @param count Число
- * @returns Подпись
- */
-const downloadsLabel = (count: number): string => {
-    const mod10 = count % 10;
-    const mod100 = count % 100;
-    if (mod10 === 1 && mod100 !== 11) {
-        return `${count} скачивание`;
-    }
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-        return `${count} скачивания`;
-    }
-    return `${count} скачиваний`;
-};
-
-/**
- * Две строки счётчика: окно 7 дней и всё время. Фраза не рвётся посередине числа.
- * Скачивания есть только у записи. У альбома и плейлиста их нет.
- * @param props.stats Прослушивания или пусто, тогда нули
- * @param props.downloads Скачивания записи. Нет поля — строка только про прослушивания
- * @returns Абзац
- */
-const ListenCaption: React.FC<{
-    stats?: IMusicItemStats;
-    downloads?: Pick<IMusicTrackStats, 'downloads7d' | 'downloadsAll'>;
-}> = ({ stats, downloads }) => {
-    const item = stats ?? ZERO_STATS;
-    const weekDownloads = downloads ? `${downloads.downloads7d} скач., ` : '';
-    const allDownloads = downloads ? `${downloads.downloadsAll} скач., ` : '';
-    return (
-        <p className={css.listen}>
-            {`7 дней: ${item.plays7d} прослуш., ${weekDownloads}${item.completes7d} до конца. `}
-            <br />
-            {`Всего: ${item.playsAll} прослуш., ${allDownloads}${item.completesAll} до конца`}
-        </p>
-    );
 };
 
 /**
@@ -244,8 +172,6 @@ export const AdminMusicPage: React.FC = () => {
     const { capabilities, isLoading, authStatus } = useAuth();
     const [tracks, setTracks] = useState<IMusicTrack[]>([]);
     const [collections, setCollections] = useState<IMusicCollection[]>([]);
-    const [stats, setStats] = useState<IMusicStats | null>(null);
-    const [statsError, setStatsError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     /** Первая загрузка уже дошла до конца: повтор не прячет списки. */
     const [seenLibrary, setSeenLibrary] = useState(false);
@@ -286,19 +212,6 @@ export const AdminMusicPage: React.FC = () => {
             ]);
             setTracks(nextTracks);
             setCollections(nextCollections);
-            try {
-                setStats(await fetchMusicStats().catch((err: unknown) => {
-                    const status = (err as { status?: number }).status;
-                    if (status === 401 || status === 403) {
-                        return fetchMusicStats();
-                    }
-                    throw err;
-                }));
-                setStatsError(null);
-            } catch {
-                setStats(null);
-                setStatsError('Статистика не загрузилась.');
-            }
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Не удалось загрузить записи.');
         } finally {
@@ -472,6 +385,9 @@ export const AdminMusicPage: React.FC = () => {
     return (
         <main className={css.page}>
             <AppHeader title="Музыка" backTo="/admin" backLabel="К разделам">
+                <Link className={css.navLink} to="/admin/stats">
+                    Статистика
+                </Link>
                 <button
                     type="button"
                     className={css.addButton}
@@ -492,32 +408,6 @@ export const AdminMusicPage: React.FC = () => {
                     skeleton={<LibrarySkeleton />}
                 >
                 <>
-                {stats ? (
-                    <section className={css.summary} aria-label="Сводка за 7 дней">
-                        <h2 className={css.summaryTitle}>
-                            <MusicNoteIcon className={css.summaryIcon} />
-                            За 7 дней
-                        </h2>
-                        <p className={css.summaryMetrics}>
-                            <span>{playsLabel(stats.summary.plays)}</span>
-                            <span>{downloadsLabel(stats.summary.downloads)}</span>
-                            <span>{`до конца ${stats.summary.completes}`}</span>
-                            <span>{`поделились ${stats.summary.shares}`}</span>
-                        </p>
-                        <p className={css.summaryLine}>
-                            {stats.summary.topSources.length > 0
-                                ? `Источники: ${stats.summary.topSources.map((item) => `${item.source || 'без метки'} ${item.count}`).join(', ')}`
-                                : 'Источники: пока нет'}
-                        </p>
-                        <p className={css.summaryLine}>
-                            {stats.summary.topTracks.length > 0
-                                ? `Записи: ${stats.summary.topTracks.map((item) => `${item.title} ${item.plays}`).join(', ')}`
-                                : 'Записи: пока нет'}
-                        </p>
-                    </section>
-                ) : statsError ? (
-                    <p className={css.summaryLine} role="status">{statsError}</p>
-                ) : null}
                 <div className={css.tabs} role="tablist" aria-label="Разделы библиотеки">
                     {(['tracks', 'albums', 'playlists'] as const).map((item) => {
                         const meta = TAB_META[item];
@@ -569,15 +459,6 @@ export const AdminMusicPage: React.FC = () => {
                                             {meta ? <span className={css.rowMetaText}>{meta}</span> : null}
                                             <StatusMark published={published} />
                                         </p>
-                                        {stats ? (
-                                            <ListenCaption
-                                                stats={stats.tracks[track.id]}
-                                                downloads={stats.tracks[track.id] ?? {
-                                                    downloads7d: 0,
-                                                    downloadsAll: 0,
-                                                }}
-                                            />
-                                        ) : null}
                                     </div>
                                     <div className={css.rowActions}>
                                         <button
@@ -659,11 +540,6 @@ export const AdminMusicPage: React.FC = () => {
                                             <span className={css.rowMetaText}>{countLabel(collection.trackCount)}</span>
                                             <StatusMark published={published} />
                                         </p>
-                                        {stats ? (
-                                            <ListenCaption
-                                                stats={(collection.type === 'album' ? stats.albums : stats.playlists)[collection.id]}
-                                            />
-                                        ) : null}
                                     </div>
                                     <div className={css.rowActions}>
                                         {published ? (
