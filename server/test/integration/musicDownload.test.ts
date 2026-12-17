@@ -4,6 +4,7 @@
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
 import { readId3v2, stripLegacyId3 } from '../../music/id3';
+import { readApicFrame, readStoredId3v23, readUtf16Frame } from '../helpers/id3Layout';
 import MusicEvent from '../../models/MusicEvent';
 import { MemoryObjectStorage } from '../../storage/memoryStorage';
 import {
@@ -56,6 +57,34 @@ const tinyJpeg = (fill: number): Buffer => {
     body[1] = 0xd8;
     body[2] = 0xff;
     return body;
+};
+
+/**
+ * Проверяет ID3v2.3 в ответе download: флаг 0, UTF-16 без дырки в BOM, APIC целиком.
+ * @param file Тело ответа
+ * @param texts Текстовые кадры в порядке записи
+ * @param cover JPEG обложки или null, если кадра нет
+ */
+const expectDownloadLayout = (
+    file: Buffer,
+    texts: Record<string, string>,
+    cover: Buffer | null,
+): void => {
+    const stored = readStoredId3v23(file);
+    expect(stored?.flags).toBe(0);
+    expect(stored?.padding.every((byte) => byte === 0)).toBe(true);
+    const frames = stored?.frames ?? [];
+    const textIds = Object.keys(texts);
+    expect(frames.map((item) => item.id)).toEqual(cover ? [...textIds, 'APIC'] : textIds);
+    textIds.forEach((id, index) => {
+        expect(readUtf16Frame(frames[index]?.payload ?? Buffer.alloc(0))).toBe(texts[id]);
+    });
+    if (!cover) {
+        return;
+    }
+    const apic = readApicFrame(frames[frames.length - 1]?.payload ?? Buffer.alloc(0));
+    expect(apic?.mime).toBe('image/jpeg');
+    expect(apic?.bytes.equals(cover)).toBe(true);
 };
 
 describe('music download', () => {
@@ -129,6 +158,10 @@ describe('music download', () => {
         expect(parsed?.texts.TALB).toBeUndefined();
         expect(parsed?.cover?.mime).toBe('image/jpeg');
         expect(parsed?.cover?.bytes.equals(storedCover.body)).toBe(true);
+        expectDownloadLayout(downloaded.body, {
+            TIT2: 'Ночь',
+            TPE1: 'Анна Петрова',
+        }, storedCover.body);
         expect(parsed?.audio.equals(mpeg)).toBe(true);
         expect(parsed?.audio.equals(stripLegacyId3(source))).toBe(true);
         expect(await MusicEvent.countDocuments()).toBe(0);
@@ -191,6 +224,7 @@ describe('music download', () => {
         const parsed = readId3v2(downloaded.body);
         expect(parsed?.texts).toMatchObject({ TIT2: 'Тишина', TPE1: 'Студия' });
         expect(parsed?.cover).toBeNull();
+        expectDownloadLayout(downloaded.body, { TIT2: 'Тишина', TPE1: 'Студия' }, null);
         expect(parsed?.audio.equals(mpeg)).toBe(true);
     });
 
@@ -238,7 +272,11 @@ describe('music download', () => {
         const playlistCover = (await request(app).get(`/api/music/collections/${playlistId}/cover`)).body as Buffer;
         expect(albumCover.equals(playlistCover)).toBe(false);
 
-        const fromAlbum = readId3v2((await request(app).get(`/api/music/tracks/${dayId}/download`)).body);
+        const albumDownload = await request(app).get(`/api/music/tracks/${dayId}/download`);
+        expect(albumDownload.headers['content-type']).toMatch(/audio\/mpeg/);
+        expect(albumDownload.headers['cache-control']).toBe('private, no-store');
+        expect(String(albumDownload.headers['content-disposition'])).toContain('filename="den.mp3"');
+        const fromAlbum = readId3v2(albumDownload.body);
         expect(fromAlbum?.texts).toMatchObject({
             TIT2: 'День',
             TPE1: 'Анна',
@@ -246,6 +284,12 @@ describe('music download', () => {
             TRCK: '2/2',
         });
         expect(fromAlbum?.cover?.bytes.equals(albumCover)).toBe(true);
+        expectDownloadLayout(albumDownload.body, {
+            TIT2: 'День',
+            TPE1: 'Анна',
+            TALB: 'Север',
+            TRCK: '2/2',
+        }, albumCover);
 
         const fromPlaylist = readId3v2((await request(app)
             .get(`/api/music/tracks/${dayId}/download?from=${playlistId}`)).body);

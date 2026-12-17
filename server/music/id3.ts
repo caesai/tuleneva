@@ -1,6 +1,7 @@
 /**
  * @file ID3v2.3 для скачиваемого MP3: UTF-16 и обложка, без ffmpeg.
  * Старый тег в начале и ID3v1 в конце снимаются. Кадры MPEG после тега не трогаются.
+ * Флаг unsynchronisation не ставится: декодеры читают размер кадра как число байт в файле.
  */
 
 /** Обложка кадра APIC. WebP сюда уже не приходит: его переводят в JPEG раньше. */
@@ -25,7 +26,7 @@ export interface Id3Tags {
     cover?: Id3Cover | null;
 }
 
-/** Разобранный тег. `audio` — байты после заголовка, без декодирования unsync. */
+/** Разобранный тег. `audio` — байты после тега, кадры MPEG не разбираются. */
 export interface ParsedId3 {
     /** 3 или 4. */
     version: number;
@@ -74,40 +75,6 @@ const decodeSynchsafe = (body: Buffer, offset: number): number | null => {
 };
 
 /**
- * Вставляет нули после ложного синхрослова MPEG внутри тега (ID3v2.3 §5).
- * @param data Тело тега до флага
- * @returns Байты, которые лежат в файле
- */
-const unsynchronise = (data: Buffer): Buffer => {
-    const out: number[] = [];
-    for (let index = 0; index < data.length; index += 1) {
-        const byte = data[index];
-        out.push(byte);
-        const next = data[index + 1];
-        if (byte === 0xff && next !== undefined && (next === 0x00 || (next & 0xe0) === 0xe0)) {
-            out.push(0x00);
-        }
-    }
-    return Buffer.from(out);
-};
-
-/**
- * Убирает нули, вставленные unsynchronisation.
- * @param data Тело тега из файла
- * @returns Байты кадров
- */
-const deunsynchronise = (data: Buffer): Buffer => {
-    const out: number[] = [];
-    for (let index = 0; index < data.length; index += 1) {
-        out.push(data[index]);
-        if (data[index] === 0xff && data[index + 1] === 0x00) {
-            index += 1;
-        }
-    }
-    return Buffer.from(out);
-};
-
-/**
  * Один кадр ID3v2.3: id, размер без synchsafe, флаги, данные.
  * @param id Четыре латинские буквы
  * @param payload Тело кадра
@@ -125,18 +92,19 @@ const frame = (id: string, payload: Buffer): Buffer => {
 };
 
 /**
- * Текст в UTF-16 с BOM. Кириллица живёт в этом кодировании у ID3v2.3.
+ * Текст в UTF-16 LE с BOM `FF FE`. Кодировка `$01` — единственный Unicode в ID3v2.3.
+ * BOM не экранируется: нуль после `FF` раздувает кадр, а размер в заголовке остаётся прежним.
  * @param value Строка
  * @returns Байт кодировки и текст
  */
 const utf16Text = (value: string): Buffer => Buffer.concat([
-    Buffer.from([0x01]),
-    Buffer.from([0xff, 0xfe]),
+    Buffer.from([0x01, 0xff, 0xfe]),
     Buffer.from(value, 'utf16le'),
 ]);
 
 /**
- * Собирает тело тега без заголовка и без unsync.
+ * Собирает тело тега без заголовка.
+ * Текст — UTF-16 LE с BOM. APIC: Latin-1, MIME, тип `$03` (лицевая), пустое описание и байты картинки.
  * @param tags Поля записи
  * @returns Кадры и короткий хвост нулей
  */
@@ -214,19 +182,20 @@ export const stripLegacyId3 = (file: Buffer): Buffer => {
 
 /**
  * Пишет новый ID3v2.3 перед звуком. Прежний тег в файл не переносится.
+ * Байт флагов — `0x00`: без unsynchronisation, расширенного заголовка и эксперимента.
+ * Размер в заголовке кадра равен телу, которое лежит в файле следом.
  * @param source Исходный MP3, с тегами или без
  * @param tags Свежие поля записи
  * @returns Файл для скачивания
  */
 export const embedId3v2 = (source: Buffer, tags: Id3Tags): Buffer => {
     const audio = stripLegacyId3(source);
-    const raw = encodeFrames(tags);
-    const body = unsynchronise(raw);
+    const body = encodeFrames(tags);
     const header = Buffer.alloc(10);
     header.write('ID3', 0, 'ascii');
     header[3] = 3;
     header[4] = 0;
-    header[5] = body.length === raw.length ? 0 : 0x80;
+    header[5] = 0;
     encodeSynchsafe(body.length).copy(header, 6);
     return Buffer.concat([header, body, audio]);
 };
@@ -295,7 +264,9 @@ const decodeApic = (payload: Buffer): Id3Cover | null => {
 };
 
 /**
- * Читает ID3v2.3 или 2.4 в начале файла.
+ * Читает ID3v2.3 или 2.4 в начале файла так же, как обычный декодер.
+ * Размер кадра — это число следующих байт. Флаг unsynchronisation не применяется:
+ * вставленный нуль иначе съедает последний символ и сдвигает остальные кадры.
  * @param file MP3
  * @returns Тег и хвост или null, если заголовка нет
  */
@@ -309,10 +280,7 @@ export const readId3v2 = (file: Buffer): ParsedId3 | null => {
     if (size === null) {
         return null;
     }
-    let body: Buffer = file.subarray(10, 10 + size);
-    if ((file[5] & 0x80) !== 0) {
-        body = deunsynchronise(body);
-    }
+    const body = file.subarray(10, 10 + size);
     const texts: Record<string, string> = {};
     let cover: Id3Cover | null = null;
     let offset = 0;
