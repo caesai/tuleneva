@@ -1,10 +1,11 @@
 /**
  * @file Каталог — сетка обложек. Плеер на подборке идёт по её порядку и сам не стартует.
  */
+import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
 import headerCss from '@/components/AppHeader/AppHeader.module.css';
 import { MusicCollectionPage } from '@/pages/MusicPage/MusicCollectionPage.tsx';
@@ -30,21 +31,44 @@ const imageSrcs = (): Array<string | null> => (
     [...document.querySelectorAll('img')].map((img) => img.getAttribute('src'))
 );
 
+/** Текущий путь SPA, чтобы проверить подмену id на slug. */
+const PathProbe = () => {
+    const { pathname } = useLocation();
+    return <div data-testid="music-path">{pathname}</div>;
+};
+
 const renderMusic = (
     entry: string | { pathname: string; search?: string; state?: unknown } = '/music',
-) => render(
-    <MemoryRouter initialEntries={[entry]}>
-        <Routes>
-            <Route element={<MusicPage />}>
-                <Route path="/music" />
-                <Route path="/music/track/:trackId" />
-                <Route path="/music/:trackId" />
-            </Route>
-            <Route path="/music/album/:id" element={<MusicCollectionPage />} />
-            <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
-        </Routes>
-    </MemoryRouter>,
-);
+    options?: { strict?: boolean },
+) => {
+    const tree = (
+        <MemoryRouter initialEntries={[entry]}>
+            <PathProbe />
+            <Routes>
+                <Route element={<MusicPage />}>
+                    <Route path="/music" />
+                    <Route path="/music/track/:trackId" />
+                    <Route path="/music/:trackId" />
+                </Route>
+                <Route path="/music/album/:id" element={<MusicCollectionPage />} />
+                <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
+            </Routes>
+        </MemoryRouter>
+    );
+    return render(options?.strict ? <StrictMode>{tree}</StrictMode> : tree);
+};
+
+/**
+ * Промис, который тест завершает после отрисовки.
+ * Так setTrack успевает перезапустить эффект до ответа альбома.
+ */
+const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>((done) => {
+        resolve = done;
+    });
+    return { promise, resolve };
+};
 
 const track = (
     id: string,
@@ -508,5 +532,152 @@ describe('MusicPage', () => {
             expect(screen.getAllByRole('heading', { name: 'Ночь' }).length).toBeGreaterThan(0);
         });
         expect(screen.queryByRole('heading', { name: 'День' })).not.toBeInTheDocument();
+    });
+
+    const albumPage = (
+        night: ReturnType<typeof track>,
+        day: ReturnType<typeof track>,
+    ) => ({
+        id: 'alb',
+        slug: 'sever',
+        type: 'album' as const,
+        title: 'Север',
+        description: null,
+        hasCover: false,
+        coverVersion: 0,
+        trackCount: 2,
+        publishedAt: '2026-11-01T00:00:00.000Z',
+        tracks: [night, day],
+    });
+
+    /**
+     * Открывает запись альбома, отдаёт трек и альбом разными тиками и ждёт плеер.
+     * @param entryId Кусок адреса: slug, «7000» или ObjectId
+     * @param canonicalSlug Куда страница должна встать
+     * @param strict Повтор эффекта как в корневом StrictMode
+     */
+    const openAlbumTrack = async (
+        entryId: string,
+        canonicalSlug: string,
+        strict = false,
+    ) => {
+        const night = track(
+            entryId === canonicalSlug ? '507f1f77bcf86cd799439011' : entryId,
+            'Космос',
+            { albumId: 'alb', slug: canonicalSlug },
+        );
+        const day = track('day-id', 'День', { albumId: 'alb', slug: 'den' });
+        const album = albumPage(night, day);
+        const trackGate = deferred<ReturnType<typeof track> | null>();
+        const albumGate = deferred<typeof album>();
+        vi.mocked(fetchPublishedTrack).mockReset();
+        vi.mocked(fetchCollection).mockReset();
+        vi.mocked(fetchPublishedTrack).mockImplementation(async (id: string) => {
+            if (id === entryId) {
+                return trackGate.promise;
+            }
+            if (id === 'den' || id === day.id) {
+                return day;
+            }
+            return null;
+        });
+        let albumCalls = 0;
+        vi.mocked(fetchCollection).mockImplementation(async () => {
+            albumCalls += 1;
+            return albumCalls === 1 ? albumGate.promise : album;
+        });
+        const view = renderMusic(`/music/track/${entryId}`, { strict });
+        expect(screen.getByLabelText('Загрузка музыки')).toBeInTheDocument();
+
+        await act(async () => {
+            trackGate.resolve(night);
+            await Promise.resolve();
+        });
+        expect(screen.queryByRole('heading', { name: 'Космос' })).not.toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Скачать «Космос»' })).toBeInTheDocument();
+
+        await act(async () => {
+            albumGate.resolve(album);
+            await Promise.resolve();
+        });
+        expect(screen.getByRole('heading', { name: 'Космос' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Альбом «Север»' })).toHaveAttribute('href', '/music/album/sever');
+        expect(screen.getByRole('button', { name: 'Слушать: Космос' })).toBeInTheDocument();
+        expect(screen.queryByLabelText('Загрузка музыки')).not.toBeInTheDocument();
+        expect(screen.getByTestId('music-path')).toHaveTextContent(`/music/track/${canonicalSlug}`);
+        expect(vi.mocked(fetchPublishedTrack).mock.calls.every((call) => call[0] === entryId)).toBe(true);
+        return view;
+    };
+
+    it('догружает запись альбома по slug и не остаётся на скелете', async () => {
+        const view = await openAlbumTrack('kosmos', 'kosmos');
+        expect(vi.mocked(fetchPublishedTrack)).toHaveBeenCalledTimes(1);
+        view.unmount();
+    });
+
+    it('канонизирует /music/track/7000 и ObjectId в slug, не запрашивая запись снова', async () => {
+        const first = await openAlbumTrack('7000', 'kosmos');
+        expect(vi.mocked(fetchPublishedTrack)).toHaveBeenCalledTimes(1);
+        expect(vi.mocked(fetchCollection)).toHaveBeenCalledTimes(1);
+        first.unmount();
+
+        const objectId = '507f1f77bcf86cd799439011';
+        const second = await openAlbumTrack(objectId, 'kosmos');
+        expect(vi.mocked(fetchPublishedTrack).mock.calls.map((call) => call[0])).toEqual([objectId]);
+        const user = userEvent.setup();
+        await user.click(screen.getByRole('button', { name: 'Следующая запись' }));
+        expect(await screen.findByRole('heading', { name: 'День' })).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'Космос' })).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Загрузка музыки')).not.toBeInTheDocument();
+        expect(screen.getByTestId('music-path')).toHaveTextContent('/music/track/den');
+        expect(screen.getByRole('link', { name: 'Альбом «Север»' })).toBeInTheDocument();
+
+        vi.mocked(fetchMusicCatalog).mockResolvedValue({ collections: [], singles: [] });
+        await user.click(screen.getByRole('link', { name: 'Вся музыка' }));
+        expect(await screen.findByText(/Пока здесь тихо/)).toBeInTheDocument();
+        expect(screen.queryByLabelText('Загрузка музыки')).not.toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Слушать: День' })).not.toBeInTheDocument();
+        second.unmount();
+    });
+
+    it('в StrictMode догружает каталог и запись альбома', async () => {
+        const catalogGate = deferred<{ collections: []; singles: [] }>();
+        vi.mocked(fetchMusicCatalog).mockImplementation(() => catalogGate.promise);
+        const catalog = renderMusic('/music', { strict: true });
+        await act(async () => {
+            catalogGate.resolve({ collections: [], singles: [] });
+            await Promise.resolve();
+        });
+        expect(await screen.findByText(/Пока здесь тихо/)).toBeInTheDocument();
+        expect(screen.queryByLabelText('Загрузка музыки')).not.toBeInTheDocument();
+        catalog.unmount();
+
+        const view = await openAlbumTrack('507f1f77bcf86cd799439011', 'kosmos', true);
+        view.unmount();
+    });
+
+    it('повторяет загрузку записи альбома и убирает скелет', async () => {
+        const night = track('7000', 'Космос', { albumId: 'alb', slug: 'kosmos' });
+        const album = albumPage(night, track('day-id', 'День', { albumId: 'alb', slug: 'den' }));
+        const trackGate = deferred<ReturnType<typeof track> | null>();
+        vi.mocked(fetchPublishedTrack).mockReset();
+        vi.mocked(fetchCollection).mockReset();
+        vi.mocked(fetchPublishedTrack)
+            .mockRejectedValueOnce(new Error('Сеть недоступна'))
+            .mockImplementationOnce(() => trackGate.promise);
+        vi.mocked(fetchCollection).mockResolvedValue(album);
+        const user = userEvent.setup();
+        renderMusic('/music/track/7000');
+        expect(await screen.findByRole('alert')).toHaveTextContent('Сеть недоступна');
+        await user.click(screen.getByRole('button', { name: 'Повторить' }));
+        await act(async () => {
+            trackGate.resolve(night);
+            await Promise.resolve();
+        });
+        expect(await screen.findByRole('heading', { name: 'Космос' })).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Альбом «Север»' })).toBeInTheDocument();
+        expect(screen.getByRole('button', { name: 'Слушать: Космос' })).toBeInTheDocument();
+        expect(screen.queryByLabelText('Загрузка музыки')).not.toBeInTheDocument();
+        expect(screen.getByTestId('music-path')).toHaveTextContent('/music/track/kosmos');
     });
 });
