@@ -2,7 +2,7 @@
  * @file Запись в каталоге. Медиа приходят отдельными URL, не байтами.
  */
 
-/** Статус, который видит только супер-админ. */
+/** Статус записи. Черновик видят admin и super_admin. */
 export type TMusicStatus = 'draft' | 'published';
 
 /** Альбом — единственный дом записи. Плейлист может делить её с другими. */
@@ -110,7 +110,7 @@ export interface IMusicStatsTrack extends IMusicStatsTotals {
 }
 
 /**
- * Сводка для супер-админа. Сессий и userId здесь нет.
+ * Сводка для admin и super_admin. Сессий и userId здесь нет.
  * `sources` считает только прослушивания, не скачивания и не шаринг.
  */
 export interface IMusicStats {

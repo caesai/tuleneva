@@ -1,11 +1,11 @@
 /**
- * @file Альбомы и плейлисты: публичный каталог и правка супер-админом.
+ * @file Альбомы и плейлисты: публичный каталог и правка admin и super_admin.
  */
 import express, { type RequestHandler, type Response } from 'express';
 import mongoose from 'mongoose';
 import MusicCollection, { type MusicCollectionDocument } from '../models/MusicCollection';
 import MusicTrack from '../models/MusicTrack';
-import { isSuperAdmin } from '../auth/roleHelpers';
+import { isAdminLike } from '../auth/roleHelpers';
 import type { ObjectStorage } from '../storage/objectStorage';
 import { replaceCollectionTracks } from './collectionMembership';
 import { COVER_MAX_BYTES } from './musicLimits';
@@ -44,9 +44,9 @@ import {
 } from './musicSlugs';
 
 interface CollectionRouteOptions {
-    /** Цепочка super_admin. */
-    superAdmin: RequestHandler[];
-    /** JWT по желанию: черновик видит только super_admin. */
+    /** Цепочка admin / super_admin. */
+    admin: RequestHandler[];
+    /** JWT по желанию: черновик видит admin и super_admin. */
     optionalAuthenticate: RequestHandler;
     /** null, пока бакет не настроен. */
     objectStorage: ObjectStorage | null;
@@ -71,7 +71,7 @@ const routeParam = (value: string | string[] | undefined): string => {
 };
 
 /**
- * Черновик подборки скрыт от всех, кроме super_admin.
+ * Черновик подборки скрыт от всех, кроме admin и super_admin.
  * @param collection Документ или null
  * @param role Роль зрителя
  * @returns Документ, который можно показать
@@ -83,7 +83,7 @@ const visibleCollection = (
     if (!collection) {
         return null;
     }
-    if (collection.status !== 'published' && !isSuperAdmin(role)) {
+    if (collection.status !== 'published' && !isAdminLike(role)) {
         return null;
     }
     return collection;
@@ -172,7 +172,7 @@ const presentCollection = async (
 export const registerCollectionRoutes = (
     router: express.Router,
     {
-        superAdmin,
+        admin,
         optionalAuthenticate,
         objectStorage,
         rejectIfNoStorage,
@@ -209,9 +209,9 @@ export const registerCollectionRoutes = (
     /**
      * @route GET /api/music/admin/collections
      * @description Все подборки, включая черновики и черновики записей.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.get('/admin/collections', ...superAdmin, async (_req, res) => {
+    router.get('/admin/collections', ...admin, async (_req, res) => {
         const collections = await MusicCollection.find().sort({ updatedAt: -1 });
         const body = await Promise.all(collections.map((collection) => presentCollection(collection, true)));
         res.json({ collections: body });
@@ -220,9 +220,9 @@ export const registerCollectionRoutes = (
     /**
      * @route POST /api/music/admin/collections
      * @description Черновик альбома или плейлиста. Обложка — отдельной правкой.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/admin/collections', ...superAdmin, async (req, res) => {
+    router.post('/admin/collections', ...admin, async (req, res) => {
         const text = parseCollectionText(req.body ?? {});
         if (!text.ok) {
             res.status(400).json({ message: text.message });
@@ -247,7 +247,7 @@ export const registerCollectionRoutes = (
 
     /**
      * @route GET /api/music/collections/:id
-     * @description Опубликованная подборка. Черновик — 404 всем, кроме super_admin.
+     * @description Опубликованная подборка. Черновик — 404 всем, кроме admin и super_admin.
      * Параметр — ObjectId или slug. Для slug передайте `?type=album` или `?type=playlist`,
      * если такая строка есть и у альбома, и у плейлиста.
      */
@@ -263,7 +263,7 @@ export const registerCollectionRoutes = (
             res.status(404).json({ message: 'Подборка не найдена.' });
             return;
         }
-        const forAdmin = collection.status !== 'published' && isSuperAdmin(req.dbUser?.role);
+        const forAdmin = collection.status !== 'published' && isAdminLike(req.dbUser?.role);
         res.json({
             collection: await presentCollection(collection, forAdmin, { storage: objectStorage }),
         });
@@ -272,9 +272,9 @@ export const registerCollectionRoutes = (
     /**
      * @route PATCH /api/music/admin/collections/:id
      * @description Название, описание и необязательная новая обложка.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.patch('/admin/collections/:id', ...superAdmin, async (req, res) => {
+    router.patch('/admin/collections/:id', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Подборка не найдена.' });
             return;
@@ -373,9 +373,9 @@ export const registerCollectionRoutes = (
     /**
      * @route PUT /api/music/admin/collections/:id/tracks
      * @description Новый порядок. В альбоме запись уходит из прежнего альбома.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.put('/admin/collections/:id/tracks', ...superAdmin, async (req, res) => {
+    router.put('/admin/collections/:id/tracks', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Подборка не найдена.' });
             return;
@@ -398,9 +398,9 @@ export const registerCollectionRoutes = (
     /**
      * @route POST /api/music/admin/collections/:id/publish
      * @description Явная публикация.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/admin/collections/:id/publish', ...superAdmin, async (req, res) => {
+    router.post('/admin/collections/:id/publish', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Подборка не найдена.' });
             return;
@@ -423,9 +423,9 @@ export const registerCollectionRoutes = (
     /**
      * @route POST /api/music/admin/collections/:id/unpublish
      * @description Снова черновик.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/admin/collections/:id/unpublish', ...superAdmin, async (req, res) => {
+    router.post('/admin/collections/:id/unpublish', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Подборка не найдена.' });
             return;
@@ -445,9 +445,9 @@ export const registerCollectionRoutes = (
     /**
      * @route DELETE /api/music/admin/collections/:id
      * @description Удаляет подборку и обложку. Записи остаются.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.delete('/admin/collections/:id', ...superAdmin, async (req, res) => {
+    router.delete('/admin/collections/:id', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Подборка не найдена.' });
             return;
@@ -468,7 +468,7 @@ export const registerCollectionRoutes = (
 
     /**
      * @route GET /api/music/collections/:id/cover
-     * @description Обложка. Черновик — только super_admin.
+     * @description Обложка. Черновик — admin и super_admin.
      */
     router.get('/collections/:id/cover', optionalAuthenticate, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
@@ -508,7 +508,7 @@ export const registerCollectionRoutes = (
     /**
      * @route GET /api/music/collections/:id/thumb
      * @description Квадрат для списка. Собирается из сохранённой обложки, в том числе старой полной.
-     * Черновик — только super_admin. `?v=` кэшируется так же, как у обложки.
+     * Черновик — admin и super_admin. `?v=` кэшируется так же, как у обложки.
      */
     router.get('/collections/:id/thumb', optionalAuthenticate, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
@@ -550,7 +550,7 @@ export const registerCollectionRoutes = (
     /**
      * @route GET /api/music/collections/:id/display
      * @description WebP для героя страницы. `w` — 960 или 1200, без `w` — 960.
-     * Черновик — только super_admin. Полный `/cover` и `og.jpg` не подменяются.
+     * Черновик — admin и super_admin. Полный `/cover` и `og.jpg` не подменяются.
      */
     router.get('/collections/:id/display', optionalAuthenticate, async (req, res) => {
         const width = parseCoverPageWidth(req.query.w);

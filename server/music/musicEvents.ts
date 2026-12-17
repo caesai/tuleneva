@@ -1,5 +1,5 @@
 /**
- * @file Приём анонимных событий /music и сводка для супер-админа.
+ * @file Приём анонимных событий /music и сводка для admin и super_admin.
  * Лимит частоты помнит IP только в памяти процесса. В коллекцию адрес не попадает.
  * Скачивание пишет сервер сам, когда опубликованный MP3 уже собран.
  */
@@ -270,7 +270,7 @@ const addTotal = (totals: MusicTotals, type: string | undefined): void => {
  * Источники — только `play_start`. Скачивание метки не несёт, share — отдельное событие.
  * Шкала заполняет дни и месяцы без событий нулями.
  * @route GET /api/music/admin/stats
- * @access super_admin
+ * @access admin / super_admin
  * @param req Query `period` и, для месяца, `month`
  * @param res Счётчики без сессий и userId. 400 — неизвестный период или месяц
  */

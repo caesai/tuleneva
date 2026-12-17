@@ -1,5 +1,5 @@
 /**
- * @file Альбомы и плейлисты: пишет только super_admin, черновик гостю — 404.
+ * @file Альбомы и плейлисты: пишут admin и super_admin, черновик гостю — 404.
  */
 import { createHash } from 'node:crypto';
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
@@ -57,20 +57,24 @@ describe('music collections', () => {
         .post(`/api/music/tracks/${id}/publish`)
         .set(authHeader(user));
 
-    it('не пускает обычного админа и прячет черновик', async () => {
-        const superAdmin = await seedUser({ role: 'super_admin', first_name: 'Olga' });
+    it('пускает админа и прячет черновик от гостя и участника', async () => {
         const admin = await seedUser({ role: 'admin', first_name: 'Ada' });
+        const guest = await seedUser({ role: 'guest', first_name: 'Gosha' });
+        const member = await seedUser({ role: 'user', first_name: 'Anya' });
 
-        const denied = await request(app)
+        expect((await request(app)
             .post('/api/music/admin/collections')
-            .set(authHeader(admin))
-            .send({ type: 'album', title: 'Ночь' });
-        expect(denied.status).toBe(403);
+            .set(authHeader(guest))
+            .send({ type: 'album', title: 'Ночь' })).status).toBe(403);
+        expect((await request(app)
+            .post('/api/music/admin/collections')
+            .set(authHeader(member))
+            .send({ type: 'album', title: 'Ночь' })).status).toBe(403);
         expect((await request(app).post('/api/music/admin/collections').send({ type: 'album', title: 'Ночь' })).status).toBe(401);
 
         const created = await request(app)
             .post('/api/music/admin/collections')
-            .set(authHeader(superAdmin))
+            .set(authHeader(admin))
             .send({ type: 'album', title: 'Ночь', description: 'Первый' });
         expect(created.status).toBe(201);
         expect(created.body.collection.status).toBe('draft');
@@ -78,11 +82,18 @@ describe('music collections', () => {
         const id = created.body.collection.id as string;
 
         expect((await request(app).get(`/api/music/collections/${id}`)).status).toBe(404);
-        expect((await request(app).get(`/api/music/collections/${id}`).set(authHeader(admin))).status).toBe(404);
+        expect((await request(app).get(`/api/music/collections/${id}`).set(authHeader(guest))).status).toBe(404);
+        expect((await request(app).get(`/api/music/collections/${id}`).set(authHeader(member))).status).toBe(404);
+        expect((await request(app).get('/api/music/admin/collections').set(authHeader(member))).status).toBe(403);
+        expect((await request(app).get('/api/music/admin/collections').set(authHeader(guest))).status).toBe(403);
+
+        const managed = await request(app).get('/api/music/admin/collections').set(authHeader(admin));
+        expect(managed.status).toBe(200);
+        expect(managed.body.collections).toHaveLength(1);
 
         const owner = await request(app)
             .get(`/api/music/collections/${id}`)
-            .set(authHeader(superAdmin));
+            .set(authHeader(admin));
         expect(owner.status).toBe(200);
         expect(owner.body.collection.status).toBe('draft');
 

@@ -8,7 +8,7 @@ import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import sharp from 'sharp';
 import { contentDispositionAttachment } from '../../shared/musicDownload';
-import { isSuperAdmin } from '../auth/roleHelpers';
+import { isAdminLike } from '../auth/roleHelpers';
 import MusicCollection, { type MusicCollectionDocument } from '../models/MusicCollection';
 import MusicTrack, { type MusicTrackDocument } from '../models/MusicTrack';
 import type { ObjectStorage } from '../storage/objectStorage';
@@ -83,13 +83,13 @@ export const coverBytesForApic = async (body: Buffer): Promise<Id3Cover | null> 
 };
 
 /**
- * Черновик виден только супер-админу.
+ * Черновик виден admin и super_admin.
  * @param status Статус записи или подборки
  * @param role Роль зрителя
  * @returns true, если кадр и название можно отдать
  */
 const canSee = (status: 'draft' | 'published', role?: string | null): boolean => (
-    status === 'published' || isSuperAdmin(role)
+    status === 'published' || isAdminLike(role)
 );
 
 /**

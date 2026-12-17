@@ -33,7 +33,7 @@ export const toPublicTrack = (track: MusicTrackDocument, albumId: string | null 
 });
 
 /**
- * Карточка для супер-админа. albumId может указывать и на черновик альбома.
+ * Карточка для админки. albumId может указывать и на черновик альбома.
  * @param track Документ
  * @param album Альбом записи или null
  * @returns Поля админки

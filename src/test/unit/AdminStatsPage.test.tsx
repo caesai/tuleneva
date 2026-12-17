@@ -23,15 +23,15 @@ if (!globalThis.ResizeObserver) {
 }
 
 const auth = vi.hoisted(() => ({
-    isSuperAdmin: true,
+    isAdmin: true,
     isLoading: false,
 }));
 
 vi.mock('@/hooks/useAuth.ts', () => ({
     useAuth: () => ({
         capabilities: {
-            isSuperAdmin: auth.isSuperAdmin,
-            isAdmin: true,
+            isSuperAdmin: false,
+            isAdmin: auth.isAdmin,
             isGuest: false,
             canManageBookings: true,
             canViewUserDetails: true,
@@ -103,7 +103,7 @@ const statsBody = (
 
 describe('AdminStatsPage', () => {
     beforeEach(() => {
-        auth.isSuperAdmin = true;
+        auth.isAdmin = true;
         auth.isLoading = false;
         vi.mocked(fetchMusicStats).mockReset();
         vi.mocked(fetchMusicStats).mockImplementation(async (query) => (
@@ -111,14 +111,14 @@ describe('AdminStatsPage', () => {
         ));
     });
 
-    it('обычному админу не открывает сводку', () => {
-        auth.isSuperAdmin = false;
+    it('участнику не открывает сводку', () => {
+        auth.isAdmin = false;
         render(
             <MemoryRouter>
                 <AdminStatsPage />
             </MemoryRouter>,
         );
-        expect(screen.getByText(/только супер-админ/)).toBeInTheDocument();
+        expect(screen.getByText(/только администратор/)).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
         expect(fetchMusicStats).not.toHaveBeenCalled();
     });
