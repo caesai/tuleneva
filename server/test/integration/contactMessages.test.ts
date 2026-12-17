@@ -8,6 +8,7 @@ import {
     ContactCreateResponseSchema,
     ContactListResponseSchema,
     ContactReadResponseSchema,
+    ContactUnreadCountResponseSchema,
 } from '../../../shared/contracts/contact';
 import { CONTACT_MESSAGE_MAX_LENGTH, CONTACT_REPLY_CONTACT_MAX_LENGTH } from '../../../shared/contactMessage';
 import { RATE_LIMIT_PRESETS } from '../../auth/rateLimit';
@@ -249,5 +250,44 @@ describe('contact messages', () => {
             .set(authHeader(owner))
             .send({ read: true });
         expect(invalid.status).toBe(404);
+    });
+
+    it('returns only the unread count to super_admin', async () => {
+        const app = createTestApp({ notifyOwner: async () => false });
+        const owner = await seedUser({ role: 'super_admin' });
+        const admin = await seedUser({ role: 'admin' });
+        await request(app).post('/api/contact').send({ message: 'первое' });
+        await request(app).post('/api/contact').send({ message: 'второе' });
+
+        const guest = await request(app).get('/api/contact/unread-count');
+        expect(guest.status).toBe(401);
+
+        const denied = await request(app).get('/api/contact/unread-count').set(authHeader(admin));
+        expect(denied.status).toBe(403);
+        expect(denied.body).toEqual({ message: 'Access denied' });
+
+        const count = await request(app).get('/api/contact/unread-count').set(authHeader(owner));
+        expect(count.status).toBe(200);
+        expect(count.headers['cache-control']).toBe('no-store');
+        expect(count.body).toEqual({ unreadCount: 2 });
+        expect(JSON.stringify(count.body)).not.toContain('первое');
+        expect(() => ContactUnreadCountResponseSchema.parse(count.body)).not.toThrow();
+
+        const list = await request(app).get('/api/contact').set(authHeader(owner));
+        const id = list.body.messages[0].id as string;
+        await request(app)
+            .patch(`/api/contact/${id}/read`)
+            .set(authHeader(owner))
+            .send({ read: true });
+
+        const after = await request(app).get('/api/contact/unread-count').set(authHeader(owner));
+        expect(after.body).toEqual({ unreadCount: 1 });
+
+        await request(app)
+            .patch(`/api/contact/${list.body.messages[1].id}/read`)
+            .set(authHeader(owner))
+            .send({ read: true });
+        const none = await request(app).get('/api/contact/unread-count').set(authHeader(owner));
+        expect(none.body).toEqual({ unreadCount: 0 });
     });
 });

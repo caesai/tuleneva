@@ -141,6 +141,23 @@ export const createContactRouter = ({
     });
 
     /**
+     * @route GET /api/contact/unread-count
+     * @description Только число непрочитанных, без текстов писем.
+     * Точка на /app не тянет ящик целиком.
+     * @access super_admin
+     * @returns {{ unreadCount: number }}
+     */
+    router.get('/unread-count', ...owner, async (_req, res) => {
+        try {
+            const unreadCount = await ContactMessage.countDocuments({ read: false });
+            res.set('Cache-Control', 'no-store');
+            res.json({ unreadCount });
+        } catch (err) {
+            sendContactError(res, err, 'Не удалось посчитать сообщения');
+        }
+    });
+
+    /**
      * @route GET /api/contact
      * @description Письма, новые сверху, и число непрочитанных.
      * @access super_admin

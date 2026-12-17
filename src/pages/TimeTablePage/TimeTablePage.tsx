@@ -1,7 +1,7 @@
 // src/pages/TimeTablePage/TimeTablePage.tsx
 import React, { useState, useEffect, useRef, Suspense, type JSX } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
-import { MailIcon, RentIcon, ShieldIcon } from '@/components/Icons/Icons.tsx';
+import { MailIcon, RentIcon } from '@/components/Icons/Icons.tsx';
 import { useNavigate } from 'react-router-dom';
 import { CalendarSkeleton, RouteSkeleton, SlotsSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
@@ -41,6 +41,7 @@ import { APP_PAGE_META, type IPageMeta } from '@/config/siteMeta.ts';
 import { canSeeStudioCalendar } from '@/auth/calendarAuth.ts';
 import { StudioClosedScreen } from '@/components/StudioClosedScreen/StudioClosedScreen.tsx';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
+import { AdminEntryButton } from '@/pages/TimeTablePage/AdminEntryButton.tsx';
 
 /** Head /app, пока календарь закрыт. Без слотов и часов. */
 const CLOSED_PAGE_META: IPageMeta = {
@@ -67,6 +68,7 @@ const CLOSED_PAGE_META: IPageMeta = {
  * - Обрабатывает взаимодействие с API для бронирования и отмены.
  * - Управляет состоянием выбранной даты, часов для бронирования и часов для отмены.
  * - Почта, замок дня и вход в админку — в шапке. Кнопка брони закреплена у нижнего края экрана.
+ * - У super_admin на кнопке админки точка, если есть непрочитанные письма с главной.
  * - Участник аренды получает в шапке вход в свой журнал. Колонка расписания от этого не меняется.
  * - В стелс-режиме человек без записи в users видит только «Запись по приглашению».
  *
@@ -488,15 +490,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
                         onClick={() => setClosureDialogOpen(true)}
                     />
                     {isAdmin && (
-                        <button
-                            type="button"
-                            className={css.headerButton}
-                            onClick={() => navigate('/admin')}
-                            aria-label="Админ-панель"
-                            title="Админ-панель"
-                        >
-                            <ShieldIcon className={css.headerIcon} />
-                        </button>
+                        <AdminEntryButton onOpen={() => navigate('/admin')} />
                     )}
                 </AppHeader>
             </div>

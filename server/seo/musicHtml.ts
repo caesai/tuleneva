@@ -214,6 +214,7 @@ interface MusicHtmlOptions {
 /**
  * Отдаёт index.html с подменённым head, 301 со старых id и sitemap.xml.
  * Неизвестный id и черновик — 200 и meta каталога, без названия черновика.
+ * Сбой чтения базы — тот же index.html без подстановки, HTTP 200: SPA в браузере жива.
  * @param app Приложение Express
  * @param options Origin и источник HTML
  */
@@ -221,25 +222,65 @@ export const registerMusicHtmlRoutes = (app: Express, options: MusicHtmlOptions)
     const origin = originOf(options.webAppBaseUrl);
     const indexHtmlPath = options.indexHtmlPath ?? defaultIndexHtmlPath();
 
-    const send = async (res: Response, meta: HtmlPageMeta) => {
-        let html = options.indexHtml;
-        if (html === undefined) {
-            try {
-                html = readIndexHtml(indexHtmlPath);
-            } catch (err) {
-                console.error('index.html for /music is missing:', err);
-                res.status(500).type('text/plain').send('index.html is missing');
-                return;
-            }
+    /**
+     * Собранный SPA. null — файла нет, ответ уже не из чего собрать.
+     * @returns HTML или null
+     */
+    const loadHtml = (): string | null => {
+        if (options.indexHtml !== undefined) {
+            return options.indexHtml;
         }
-        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
-        res.type('html').send(injectPageMeta(html, renderHtmlPageMeta(meta)));
+        try {
+            return readIndexHtml(indexHtmlPath);
+        } catch (err) {
+            console.error('index.html for /music is missing:', err);
+            return null;
+        }
     };
 
-    const fail = (res: Response, err: unknown, label: string) => {
+    /**
+     * Отдаёт HTML без кэша. Краулер и браузер получают один и тот же документ.
+     * @param res Ответ
+     * @param html Документ
+     */
+    const sendHtml = (res: Response, html: string) => {
+        res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+        res.status(200).type('html').send(html);
+    };
+
+    const send = async (res: Response, meta: HtmlPageMeta) => {
+        const html = loadHtml();
+        if (html === null) {
+            res.status(500).type('text/plain').send('index.html is missing');
+            return;
+        }
+        sendHtml(res, injectPageMeta(html, renderHtmlPageMeta(meta)));
+    };
+
+    /**
+     * База не ответила. Отдаёт собранный index.html как есть, без данных из Mongo.
+     * @param res Ответ
+     */
+    const sendPlainIndex = (res: Response) => {
+        const html = loadHtml();
+        if (html === null) {
+            res.status(500).type('text/plain').send('index.html is missing');
+            return;
+        }
+        sendHtml(res, html);
+    };
+
+    const failText = (res: Response, err: unknown, label: string) => {
         console.error(`${label} failed:`, err);
         if (!res.headersSent) {
             res.status(500).type('text/plain').send('music html failed');
+        }
+    };
+
+    const failHtml = (res: Response, err: unknown, label: string) => {
+        console.error(`${label} failed:`, err);
+        if (!res.headersSent) {
+            sendPlainIndex(res);
         }
     };
 
@@ -282,7 +323,7 @@ export const registerMusicHtmlRoutes = (app: Express, options: MusicHtmlOptions)
                 res.set('Cache-Control', 'no-cache');
                 res.type('application/xml').send(renderSitemapXml(origin, entries));
             })
-            .catch((err) => fail(res, err, 'Sitemap'));
+            .catch((err) => failText(res, err, 'Sitemap'));
     });
 
     /**
@@ -290,7 +331,7 @@ export const registerMusicHtmlRoutes = (app: Express, options: MusicHtmlOptions)
      * @description Каталог: общий title и og:image 1200×630.
      */
     app.get('/music', (_req, res) => {
-        send(res, musicCatalogMeta(origin)).catch((err) => fail(res, err, 'Music HTML'));
+        send(res, musicCatalogMeta(origin)).catch((err) => failHtml(res, err, 'Music HTML'));
     });
 
     const serveCollection = (req: Request, res: Response, type: 'album' | 'playlist') => {
@@ -307,7 +348,7 @@ export const registerMusicHtmlRoutes = (app: Express, options: MusicHtmlOptions)
                 }
                 return send(res, collectionMeta(origin, doc));
             })
-            .catch((err) => fail(res, err, `${type} HTML`));
+            .catch((err) => failHtml(res, err, `${type} HTML`));
     };
 
     /**
@@ -341,7 +382,7 @@ export const registerMusicHtmlRoutes = (app: Express, options: MusicHtmlOptions)
                 }
                 return send(res, trackMeta(origin, track));
             })
-            .catch((err) => fail(res, err, 'Track HTML'));
+            .catch((err) => failHtml(res, err, 'Track HTML'));
     };
 
     /**
