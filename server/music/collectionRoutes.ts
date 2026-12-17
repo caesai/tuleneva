@@ -1,8 +1,10 @@
 /**
  * @file Альбомы и плейлисты: публичный каталог и правка admin и super_admin.
+ * ZIP альбома — тот же префикс `/collections/:id`, только опубликованный альбом.
  */
 import express, { type RequestHandler, type Response } from 'express';
 import mongoose from 'mongoose';
+import { createPresetRateLimiter } from '../auth/rateLimit';
 import MusicCollection, { type MusicCollectionDocument } from '../models/MusicCollection';
 import MusicTrack from '../models/MusicTrack';
 import { isAdminLike } from '../auth/roleHelpers';
@@ -35,6 +37,7 @@ import {
     toManageTrack,
     toPublicTrack,
 } from './musicPresenter';
+import { sendAlbumDownload } from './albumDownload';
 import { parseCollectionText } from './musicValidation';
 import { parseMultipart } from './parseMultipart';
 import {
@@ -178,6 +181,12 @@ export const registerCollectionRoutes = (
         rejectIfNoStorage,
     }: CollectionRouteOptions,
 ) => {
+    /**
+     * Частота ZIP по IP. Новый роутер — новый счётчик, тесты не делят окно.
+     * Слот «один архив за раз» живёт отдельно и не пускает параллельную сборку.
+     */
+    const albumDownloadLimit = createPresetRateLimiter('albumDownload');
+
     /**
      * @route GET /api/music/catalog
      * @description Опубликованные альбомы и плейлисты и синглы без опубликованной подборки.
@@ -464,6 +473,16 @@ export const registerCollectionRoutes = (
         }
         await collection.deleteOne();
         res.json({ deleted: true });
+    });
+
+    /**
+     * @route GET /api/music/collections/:id/download
+     * @description ZIP опубликованного альбома. Черновик, плейлист и пустой состав — 404.
+     * В каждом MP3 те же ID3, что у скачивания записи. Ответ не кэшируется.
+     * Успех пишет download на каждую отданную запись.
+     */
+    router.get('/collections/:id/download', albumDownloadLimit, optionalAuthenticate, async (req, res) => {
+        await sendAlbumDownload(req, res, objectStorage, routeParam(req.params.id));
     });
 
     /**
