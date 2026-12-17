@@ -81,6 +81,7 @@
 }
 
 .headerButton {
+    position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -92,6 +93,19 @@
     background: transparent;
     color: #111;
     cursor: pointer;
+}
+
+/* Точка непрочитанных писем на щите super_admin. Не сдвигает иконку. */
+.unreadDot {
+    position: absolute;
+    top: 9px;
+    right: 9px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #c62828;
+    box-shadow: 0 0 0 2px #fff;
+    pointer-events: none;
 }
 
 .headerIcon {

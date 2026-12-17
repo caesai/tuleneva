@@ -250,6 +250,7 @@ app.use('/api/bookings', createBookingStatsRouter({
  * Письма с главной. Гость пишет без JWT. Ящик — только super_admin.
  * Пинг в Telegram не задерживает ответ.
  * @route POST /api/contact
+ * @route GET /api/contact/unread-count
  * @route GET /api/contact
  * @route PATCH /api/contact/:id/read
  * @route DELETE /api/contact/:id

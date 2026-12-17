@@ -23,6 +23,11 @@ export const ContactListResponseSchema = z.object({
     unreadCount: z.number().int().nonnegative(),
 }).strict();
 
+/** Ответ GET /api/contact/unread-count. Тел писем здесь нет. */
+export const ContactUnreadCountResponseSchema = z.object({
+    unreadCount: z.number().int().nonnegative(),
+}).strict();
+
 /** Ответ POST /api/contact. Тела письма здесь нет. */
 export const ContactCreateResponseSchema = z.object({
     ok: z.literal(true),

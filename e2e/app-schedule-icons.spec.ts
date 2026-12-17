@@ -20,12 +20,19 @@ const ADMIN_TOKEN = 'e30.e30.sig';
 /**
  * Расписание без боевого API.
  * @param page - Страница Playwright
- * @param options - Роль и закрыт ли выбранный день
+ * @param options - Роль, закрытый день и число непрочитанных писем
  */
 const openSchedule = async (
     page: Page,
-    options: { role: 'super_admin' | 'user'; closed?: boolean; note?: string } = { role: 'super_admin' },
+    options: {
+        role: 'super_admin' | 'user';
+        closed?: boolean;
+        note?: string;
+        /** Ответ GET /api/contact/unread-count. По умолчанию писем нет. */
+        unread?: number;
+    } = { role: 'super_admin' },
 ) => {
+    const role = options.role ?? 'super_admin';
     await page.addInitScript((token) => {
         localStorage.setItem('authToken', token);
     }, ADMIN_TOKEN);
@@ -40,9 +47,9 @@ const openSchedule = async (
                     token: ADMIN_TOKEN,
                     authProvider: 'web',
                     user: {
-                        _id: options.role === 'user' ? 'user1' : 'admin1',
-                        first_name: options.role === 'user' ? 'Member' : 'Admin',
-                        role: options.role,
+                        _id: role === 'user' ? 'user1' : 'admin1',
+                        first_name: role === 'user' ? 'Member' : 'Admin',
+                        role,
                     },
                 }),
             });
@@ -57,6 +64,14 @@ const openSchedule = async (
                     result: [],
                     closed: options.closed && date ? [date] : [],
                 }),
+            });
+            return;
+        }
+        if (path === '/api/contact/unread-count') {
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                body: JSON.stringify({ unreadCount: options.unread ?? 0 }),
             });
             return;
         }
@@ -255,6 +270,25 @@ test('закрытый день виден всем, замок только у 
         path: '/opt/cursor/artifacts/app-schedule-closed-day-iphone.png',
         fullPage: false,
     });
+});
+
+test('у super_admin точка на админке, только когда есть непрочитанные', async ({ page }) => {
+    await openSchedule(page, { unread: 0 });
+    const quiet = page.getByRole('button', { name: 'Админ-панель', exact: true });
+    await expect(quiet).toBeVisible({ timeout: 20_000 });
+    await expect(quiet.locator('span')).toHaveCount(0);
+
+    await openSchedule(page, { unread: 2 });
+    const admin = page.getByRole('button', { name: 'Админ-панель, есть непрочитанные' });
+    await expect(admin).toBeVisible({ timeout: 20_000 });
+    await expect(admin.locator('span')).toBeVisible();
+    await page.screenshot({
+        path: '/opt/cursor/artifacts/app-admin-unread-dot-iphone.png',
+        fullPage: false,
+    });
+    await admin.click();
+    await expect(page).toHaveURL(/\/admin$/);
+    await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible();
 });
 
 /**

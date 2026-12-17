@@ -43,6 +43,40 @@ export const APIPostContact = (body: ContactCreateBody): Promise<Response> => (
     })
 );
 
+/** Ответ GET /api/contact/unread-count. */
+export interface ContactUnreadCount {
+    unreadCount: number;
+}
+
+/**
+ * Число непрочитанных для точки на /app. Тексты писем не приходят.
+ * @returns Ответ GET /api/contact/unread-count. 401 без сессии, 403 не super_admin
+ */
+export const APIUnreadContactCount = (): Promise<Response> => (
+    fetch(`${DEV_URL}/contact/unread-count`, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+    })
+);
+
+/**
+ * Читает число. Чужое или битое тело не становится нулём.
+ * @param response Успешный ответ
+ * @returns Неотрицательное целое
+ */
+export const readUnreadCount = async (response: Response): Promise<ContactUnreadCount> => {
+    const data = await response.json() as { unreadCount?: unknown };
+    if (
+        !data
+        || typeof data.unreadCount !== 'number'
+        || !Number.isInteger(data.unreadCount)
+        || data.unreadCount < 0
+    ) {
+        throw new Error('bad unread count');
+    }
+    return { unreadCount: data.unreadCount };
+};
+
 /**
  * Список писем для super_admin.
  * @returns Ответ GET /api/contact. 401 без сессии, 403 не super_admin

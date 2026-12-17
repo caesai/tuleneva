@@ -328,6 +328,42 @@ describe('MusicPage', () => {
         expect(await navigator.clipboard.readText()).toBe('https://tuleneva25.ru/music/album/alb?from=share');
     });
 
+    it('на странице записи копирует канонический адрес', async () => {
+        vi.mocked(fetchPublishedTrack).mockResolvedValue(track('a', 'Ночь', { slug: 'noch' }));
+        Object.defineProperty(navigator, 'share', {
+            configurable: true,
+            value: undefined,
+        });
+        const user = userEvent.setup();
+        renderMusic('/music/track/noch');
+        await user.click(await screen.findByRole('button', { name: 'Поделиться' }));
+        expect(await screen.findByText('Ссылка скопирована')).toBeInTheDocument();
+        expect(await navigator.clipboard.readText()).toBe('https://tuleneva25.ru/music/track/noch?from=share');
+    });
+
+    it('на странице записи молчит, если человек закрыл системный лист', async () => {
+        vi.mocked(fetchPublishedTrack).mockResolvedValue(track('a', 'Ночь', { slug: 'noch' }));
+        const abort = new Error('aborted');
+        abort.name = 'AbortError';
+        const share = vi.fn().mockRejectedValue(abort);
+        Object.defineProperty(navigator, 'share', {
+            configurable: true,
+            value: share,
+        });
+        const user = userEvent.setup();
+        renderMusic('/music/track/noch');
+        await user.click(await screen.findByRole('button', { name: 'Поделиться' }));
+        await waitFor(() => expect(share).toHaveBeenCalledWith({
+            title: 'Ночь — Тюленева 25',
+            url: 'https://tuleneva25.ru/music/track/noch?from=share',
+        }));
+        await act(async () => {
+            await Promise.resolve();
+        });
+        expect(screen.queryByText('Ссылка скопирована')).not.toBeInTheDocument();
+        expect(screen.queryByText('Не удалось поделиться ссылкой')).not.toBeInTheDocument();
+    });
+
     it('на плейлисте делится адресом плейлиста через Web Share', async () => {
         vi.mocked(fetchCollection).mockResolvedValue({
             id: 'pl',
