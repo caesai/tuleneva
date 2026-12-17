@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     isAllowedChat,
     parseStudioChatIds,
+    threadReplyExtra,
 } from '../../telegram/createBot';
 
 describe('parseStudioChatIds / isAllowedChat', () => {
@@ -33,5 +34,26 @@ describe('parseStudioChatIds / isAllowedChat', () => {
         expect(isAllowedChat(ctx, '-100555')).toBe(true);
         expect(isAllowedChat(ctx, '-100999')).toBe(false);
         expect(isAllowedChat(ctx, '-100999,-100555')).toBe(true);
+    });
+});
+
+describe('threadReplyExtra', () => {
+    it('returns empty extra when there is no topic', () => {
+        expect(threadReplyExtra({})).toEqual({});
+        expect(threadReplyExtra({ message: {} })).toEqual({});
+        expect(threadReplyExtra({ callbackQuery: { message: {} } })).toEqual({});
+    });
+
+    it('keeps the forum topic from the message, then from the callback', () => {
+        expect(threadReplyExtra({ message: { message_thread_id: 42 } })).toEqual({
+            message_thread_id: 42,
+        });
+        expect(threadReplyExtra({
+            callbackQuery: { message: { message_thread_id: 7 } },
+        })).toEqual({ message_thread_id: 7 });
+        expect(threadReplyExtra({
+            message: { message_thread_id: 1 },
+            callbackQuery: { message: { message_thread_id: 2 } },
+        })).toEqual({ message_thread_id: 1 });
     });
 });

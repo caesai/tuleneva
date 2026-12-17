@@ -13,6 +13,7 @@ import {
     createTestApp,
     disconnectTestDb,
     seedUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const INDEX_HTML = [
@@ -27,7 +28,7 @@ const INDEX_HTML = [
 const COVER_KEY = 'music/collections/aaaaaaaaaaaaaaaaaaaaaaaa/cover.jpg';
 
 describe('music page meta', () => {
-    let app;
+    let app: TestApp;
     let storage: MemoryObjectStorage;
 
     beforeAll(async () => {

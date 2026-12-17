@@ -15,11 +15,12 @@ import {
     seedUser,
     authHeader,
     BOT_TOKEN,
+    type TestApp,
 } from '../helpers/testApp';
 import { buildInitData } from '../fixtures/buildInitData';
 
 describe('auth API contracts', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -92,8 +93,8 @@ describe('auth API contracts', () => {
 
         expect(res.status).toBe(200);
         expect(() => InviteHistoryResponseSchema.parse(res.body)).not.toThrow();
-        expect(res.body.live.some((i) => i.code === 'hist-live')).toBe(true);
-        expect(res.body.history.some((i) => i.code === 'hist-used')).toBe(true);
+        expect(res.body.live.some((i: { code: string }) => i.code === 'hist-live')).toBe(true);
+        expect(res.body.history.some((i: { code: string }) => i.code === 'hist-used')).toBe(true);
     });
 
     it('POST /api/auth/invite/use response matches AuthSessionResponseSchema', async () => {

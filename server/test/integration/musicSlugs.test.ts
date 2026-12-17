@@ -13,6 +13,7 @@ import {
     createTestApp,
     disconnectTestDb,
     seedUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const INDEX_HTML = [
@@ -36,7 +37,7 @@ const trackFields = (userId: unknown, title: string, publishedAt: string) => ({
 });
 
 describe('music slugs', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();

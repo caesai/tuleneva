@@ -20,12 +20,13 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type TestApp,
 } from '../helpers/testApp';
 
 const session = '33333333-3333-4333-8333-333333333333';
 
 describe('music admin stats periods', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();

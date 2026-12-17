@@ -4,8 +4,8 @@
 
 ## Типы сервера дальше strictNullChecks
 
-`strictNullChecks` и модели (`UserDoc`, `RehearsalDoc`, `InviteCodeDoc`, `RoleChangeLogDoc`) уже включены. В [server/tsconfig.json](../server/tsconfig.json) всё ещё выключены `noImplicitAny` и `useUnknownInCatchVariables`.
+`strictNullChecks`, `noImplicitAny` и модели (`UserDoc`, `RehearsalDoc`, `InviteCodeDoc`, `RoleChangeLogDoc`) уже включены. В [server/tsconfig.json](../server/tsconfig.json) выключен только `useUnknownInCatchVariables`.
 
-`as any` остаётся у Telegraf `Markup` (`server/app.ts`, `server/telegram/createBot.ts`) и в двух местах рядом с Telegram: `server/notifications/telegramNotify.ts:64` (`err.code`) и `server/telegram/createBot.ts:325` (`ctx.chat.is_forum`). Разбора JWT через `as any` больше нет. Статусы почты идут через `EmailAuthError`.
+`as any` остаётся у Telegraf `Markup` (`server/app.ts`, `server/telegram/createBot.ts`) и рядом с Telegram: `server/notifications/telegramNotify.ts` (`err.code`), `server/telegram/createBot.ts` (`ctx.chat.is_forum`), плюс те же коды ошибок в `server/test/unit/telegramNotify.test.ts`. Разбора JWT через `as any` больше нет. Статусы почты идут через `EmailAuthError`. Часть границ (`createApp`, инъекции в тестах) по-прежнему помечена явным `any`.
 
-Не включать оба флага сразу. Один флаг или один кластер `any`, затем `cd server && npm run typecheck` и `npm run test:all`.
+Следующий шаг — включить `useUnknownInCatchVariables` отдельным PR (или разобрать один кластер `as any`). Затем `cd server && npm run typecheck` и `npm run test:all`. Поведение API не менять «заодно».

@@ -15,13 +15,15 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type AuthUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const session = '11111111-1111-4111-8111-111111111111';
 const otherSession = '22222222-2222-4222-8222-222222222222';
 
 describe('music events', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -36,7 +38,7 @@ describe('music events', () => {
         app = createTestApp();
     });
 
-    const publishTrack = async (user, title = 'Ночь') => {
+    const publishTrack = async (user: AuthUser, title = 'Ночь') => {
         const track = await MusicTrack.create({
             title,
             credits: 'Север',
@@ -50,7 +52,7 @@ describe('music events', () => {
         return String(track._id);
     };
 
-    const publishCollection = async (user, type: 'album' | 'playlist', title: string) => {
+    const publishCollection = async (user: AuthUser, type: 'album' | 'playlist', title: string) => {
         const collection = await MusicCollection.create({
             type,
             title,

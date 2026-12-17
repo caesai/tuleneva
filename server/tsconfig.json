@@ -7,7 +7,7 @@
     "types": ["node"],
     "skipLibCheck": true,
     "strict": true,
-    "noImplicitAny": false,
+    "noImplicitAny": true,
     "useUnknownInCatchVariables": false,
     "noEmit": true,
     "noUnusedLocals": false,

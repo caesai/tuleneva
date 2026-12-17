@@ -2,9 +2,9 @@
  * Express application factory (no listen, no Telegraf launch).
  * `trust proxy` берётся из `TRUST_PROXY` (по умолчанию `loopback`).
  */
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
-import jwt from 'jsonwebtoken';
+import jwt, { type JwtPayload, type VerifyErrors } from 'jsonwebtoken';
 import mongoose from 'mongoose';
 import { Markup as TelegrafMarkup } from 'telegraf';
 const Markup = TelegrafMarkup as any;
@@ -52,7 +52,7 @@ import { createContactRouter } from './contact/contactRoutes';
  * @param {(() => Promise<unknown>) | undefined} afterResponse
  * @returns {void}
  */
-const notifyAfterResponse = (afterResponse) => {
+const notifyAfterResponse = (afterResponse: (() => Promise<unknown>) | undefined) => {
     if (!afterResponse) return;
     try {
         safeNotify(afterResponse());
@@ -164,7 +164,10 @@ app.post('/api/telegram/webhook', (req, res) => {
     );
     // Сразу 200, чтобы Telegram не ретраил; ответ пользователю уходит через Worker отдельно.
     res.sendStatus(200);
-    telegramBot.handleUpdate(req.body).catch((err) => {
+    telegramBot.handleUpdate(req.body).catch((err: {
+        message?: string;
+        on?: { method?: string };
+    }) => {
         console.error(
             'Telegram webhook handleUpdate failed:',
             err?.message || err,
@@ -182,17 +185,22 @@ app.post('/api/telegram/webhook', (req, res) => {
  * @param {import('express').NextFunction} next - Функция передачи управления следующему middleware.
  * @returns {void}
  */
-const authenticateToken = (req, res, next) => {
+const authenticateToken = (req: Request, res: Response, next: NextFunction) => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1]; // Bearer <token>
 
     if (token == null) return res.sendStatus(401); // No token
 
-    jwt.verify(token, jwtSecret, (err, user) => {
-        if (err) return res.sendStatus(403); // Invalid token
-        req.user = user; // Attach user info (userId, role) to request
-        next();
-    });
+    // Секрет фабрики — строка. В токене лежат userId и role.
+    jwt.verify(
+        token,
+        jwtSecret as string,
+        (err: VerifyErrors | null, user: JwtPayload | string | undefined) => {
+            if (err) return res.sendStatus(403); // Invalid token
+            req.user = user as Express.Request['user'];
+            next();
+        },
+    );
 };
 
 /**
@@ -207,9 +215,9 @@ const authenticateToken = (req, res, next) => {
  */
 const optionalAuthenticate = createOptionalAuth(jwtSecret);
 
-const verifyUserExists = async (req, res, next) => {
+const verifyUserExists = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const user = await User.findById(req.user.userId);
+        const user = await User.findById(req.user!.userId);
         if (!user) {
             return res.status(404).json({ error: 'User not found.' });
         }
@@ -439,7 +447,8 @@ app.get('/api/users/:id/role-log', authenticateToken, verifyUserExists, async (r
     }
 
     const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
+    // В типе Express `:id` бывает массивом. На этом маршруте параметр один, строка.
+    if (!mongoose.Types.ObjectId.isValid(id as string)) {
         return res.status(400).json({ message: 'Invalid user id.' });
     }
 

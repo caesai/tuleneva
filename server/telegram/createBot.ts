@@ -2,9 +2,10 @@
  * Фабрика Telegraf-бота: команды расписания и регистрация webhook/polling.
  */
 
-import { Telegraf, Markup as TelegrafMarkup } from 'telegraf';
+import { Telegraf, Markup as TelegrafMarkup, type Context } from 'telegraf';
 const Markup = TelegrafMarkup as any;
 import moment from 'moment';
+import type { Types } from 'mongoose';
 import User from '../models/User';
 import Rehearsal from '../models/Rehearsal';
 import { isAdminLike } from '../auth/roleHelpers';
@@ -23,7 +24,7 @@ import {
  * @param {string} dateDdMmYyyy - DD/MM/YYYY
  * @returns {Promise<Array<object>>}
  */
-const loadHoursForDate = async (dateDdMmYyyy) => {
+const loadHoursForDate = async (dateDdMmYyyy: string) => {
     const day = await loadNormalizedDayHours(dateDdMmYyyy);
     return day.valid ? day.hours : [];
 };
@@ -64,7 +65,11 @@ const MY_BOOKINGS_DAY_LIMIT = 40;
  * @param {number} [limit]
  * @returns {Promise<Array<{ date: string, hours: Array<object> }>>}
  */
-const loadMyRehearsals = async (userId, from, limit = MY_BOOKINGS_DAY_LIMIT) => {
+const loadMyRehearsals = async (
+    userId: Types.ObjectId | string,
+    from: Date,
+    limit = MY_BOOKINGS_DAY_LIMIT,
+) => {
     const docs = await Rehearsal.find({
         date: { $gte: from },
     }).sort({ date: 1 });
@@ -88,7 +93,7 @@ const loadMyRehearsals = async (userId, from, limit = MY_BOOKINGS_DAY_LIMIT) => 
  * @param {string} dateDdMmYyyy
  * @returns {Date}
  */
-const startOfDayUtc = (dateDdMmYyyy) =>
+const startOfDayUtc = (dateDdMmYyyy: string) =>
     moment.utc(dateDdMmYyyy, 'DD/MM/YYYY').startOf('day').toDate();
 
 /**
@@ -97,7 +102,7 @@ const startOfDayUtc = (dateDdMmYyyy) =>
  * @param {string|number|null|undefined} value
  * @returns {string[]}
  */
-const parseStudioChatIds = (value) => {
+const parseStudioChatIds = (value: string | number | null | undefined) => {
     if (value == null || value === '') {
         return [];
     }
@@ -108,14 +113,25 @@ const parseStudioChatIds = (value) => {
 };
 
 /**
+ * Чат, которого достаточно для проверки STUDIO_CHAT_ID.
+ * Подходит и контекст Telegraf, и плоский объект из тестов.
+ */
+interface StudioChatContext {
+    chat?: {
+        id: number | string;
+        type?: string;
+    } | null;
+}
+
+/**
  * Разрешён ли чат для команд расписания.
  * Личка — всегда; группа/супергруппа — только если chat.id в STUDIO_CHAT_ID
  * (один id или несколько через запятую). Топик (message_thread_id) на проверку не влияет.
- * @param {object} ctx
- * @param {string|null} studioChatId
- * @returns {boolean}
+ * @param ctx Чат обновления
+ * @param studioChatId STUDIO_CHAT_ID или null, если переменная не задана
+ * @returns true, если команде можно отвечать
  */
-const isAllowedChat = (ctx, studioChatId) => {
+const isAllowedChat = (ctx: StudioChatContext, studioChatId: string | null) => {
     const chat = ctx.chat;
     if (!chat) {
         return false;
@@ -132,12 +148,41 @@ const isAllowedChat = (ctx, studioChatId) => {
 };
 
 /**
- * Опции reply с привязкой к топику форума (иначе ответ уходит в General).
- * @param {object} ctx
- * @returns {{ message_thread_id?: number }}
+ * message_thread_id с сообщения или callback.
+ * У части callback message поля нет (InaccessibleMessage) — тогда undefined.
+ * @param value Объект сообщения или что угодно ещё
+ * @returns Id топика либо undefined
  */
-const threadReplyExtra = (ctx) => {
-    const threadId = ctx.message?.message_thread_id ?? ctx.callbackQuery?.message?.message_thread_id;
+const messageThreadId = (value: unknown): number | undefined => {
+    if (value == null || typeof value !== 'object' || !('message_thread_id' in value)) {
+        return undefined;
+    }
+    const threadId = value.message_thread_id;
+    if (threadId == null) {
+        return undefined;
+    }
+    return threadId as number;
+};
+
+/**
+ * Сообщение внутри callback_query, если оно там есть.
+ * @param callbackQuery callback_query обновления
+ * @returns message либо undefined
+ */
+const callbackMessage = (callbackQuery: unknown): unknown => {
+    if (callbackQuery == null || typeof callbackQuery !== 'object' || !('message' in callbackQuery)) {
+        return undefined;
+    }
+    return callbackQuery.message;
+};
+
+/**
+ * Опции reply с привязкой к топику форума (иначе ответ уходит в General).
+ * @param ctx Контекст с message или callbackQuery
+ * @returns Extra для reply. Пустой объект, если топика нет
+ */
+const threadReplyExtra = (ctx: { message?: unknown; callbackQuery?: unknown }) => {
+    const threadId = messageThreadId(ctx.message) ?? messageThreadId(callbackMessage(ctx.callbackQuery));
     if (threadId == null) {
         return {};
     }
@@ -183,10 +228,10 @@ const createBot = ({
      * @param {string} text
      * @param {object} [extra]
      */
-    const replyHere = (ctx, text, extra: any = {}) =>
+    const replyHere = (ctx: Context, text: string, extra: any = {}) =>
         ctx.reply(text, { ...threadReplyExtra(ctx), ...extra });
 
-    const denyIfNeeded = async (ctx) => {
+    const denyIfNeeded = async (ctx: Context) => {
         if (isAllowedChat(ctx, studioIdRaw)) {
             return false;
         }
@@ -208,7 +253,7 @@ const createBot = ({
             ctx,
             studioIds.length === 0
                 ? 'STUDIO_CHAT_ID не задан на сервере. Админ: /chatid в этом чате → вписать id в api.env → restart.'
-                : `Этот чат не в списке студии.\nchat.id сейчас: ${ctx.chat.id}\nв env: ${configured}\nАдмин: /chatid и поправьте STUDIO_CHAT_ID.`,
+                : `Этот чат не в списке студии.\nchat.id сейчас: ${ctx.chat!.id}\nв env: ${configured}\nАдмин: /chatid и поправьте STUDIO_CHAT_ID.`,
         );
         return true;
     };
@@ -346,7 +391,7 @@ const createBot = ({
  * @param {import('telegraf').Telegraf} bot
  * @returns {Promise<void>}
  */
-const registerBotCommands = async (bot) => {
+const registerBotCommands = async (bot: Telegraf) => {
     try {
         await bot.telegram.setMyCommands(
             [
@@ -433,7 +478,7 @@ const startBotTransport = async ({
  * @param {import('telegraf').Telegraf} bot
  * @param {string} signal
  */
-const stopBotSafely = (bot, signal) => {
+const stopBotSafely = (bot: Telegraf, signal: string) => {
     try {
         bot.stop(signal);
     } catch (err) {

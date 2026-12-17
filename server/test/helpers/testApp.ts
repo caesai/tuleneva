@@ -1,20 +1,41 @@
+/**
+ * @file Память Mongo и Express-приложение для тестов сервера.
+ */
 import mongoose from 'mongoose';
+import type { Express } from 'express';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import jwt from 'jsonwebtoken';
 import { createApp } from '../../app';
-import User from '../../models/User';
+import User, { type UserDocument } from '../../models/User';
 
 const JWT_SECRET = 'test-secret';
 const BOT_TOKEN = 'test-bot-token';
 
-let mongoServer;
+/** Приложение, которое поднимает {@link createTestApp}. */
+type TestApp = Express;
 
+/**
+ * Пользователь, для которого тесты выпускают JWT.
+ * Достаточно `_id` и `role` документа User.
+ */
+type AuthUser = Pick<UserDocument, '_id' | 'role'>;
+
+let mongoServer: MongoMemoryServer | undefined;
+
+/**
+ * Поднимает MongoMemoryServer и подключает mongoose.
+ * @returns Promise завершения connect
+ */
 const connectTestDb = async () => {
     mongoServer = await MongoMemoryServer.create();
     const uri = mongoServer.getUri();
     await mongoose.connect(uri);
 };
 
+/**
+ * Отключает mongoose и останавливает память Mongo.
+ * @returns Promise остановки
+ */
 const disconnectTestDb = async () => {
     await mongoose.disconnect();
     if (mongoServer) {
@@ -22,6 +43,10 @@ const disconnectTestDb = async () => {
     }
 };
 
+/**
+ * Очищает все коллекции текущей тестовой базы.
+ * @returns Promise удаления документов
+ */
 const clearTestDb = async () => {
     const collections = mongoose.connection.collections;
     for (const key of Object.keys(collections)) {
@@ -29,7 +54,13 @@ const clearTestDb = async () => {
     }
 };
 
-const createTestApp = (overrides: any = {}) => {
+/**
+ * Собирает приложение с тестовыми секретами.
+ * Переданные поля заменяют дефолтные notify/broadcast.
+ * @param overrides Поля опций createApp
+ * @returns Express-приложение без listen
+ */
+const createTestApp = (overrides: any = {}): TestApp => {
     const notifyAdmins = overrides.notifyAdmins ?? (async () => {});
     const notifyUser = overrides.notifyUser ?? (async () => {});
     return createApp({
@@ -45,7 +76,12 @@ const createTestApp = (overrides: any = {}) => {
     });
 };
 
-const seedUser = async (fields: any = {}) => {
+/**
+ * Сохраняет пользователя с тестовыми полями по умолчанию.
+ * @param fields Поля документа User поверх дефолтов
+ * @returns Сохранённый документ
+ */
+const seedUser = async (fields: any = {}): Promise<UserDocument> => {
     const user = new User({
         first_name: 'Test',
         last_name: null,
@@ -57,7 +93,12 @@ const seedUser = async (fields: any = {}) => {
     return user;
 };
 
-const signJwt = (user) => {
+/**
+ * Подписывает JWT как боевой auth-токен: userId и role.
+ * @param user Документ или его срез с _id и role
+ * @returns Подписанный токен
+ */
+const signJwt = (user: AuthUser) => {
     return jwt.sign(
         { userId: user._id, role: user.role },
         JWT_SECRET,
@@ -65,7 +106,12 @@ const signJwt = (user) => {
     );
 };
 
-const authHeader = (user) => ({
+/**
+ * Заголовок Authorization для supertest.
+ * @param user Документ или его срез с _id и role
+ * @returns Заголовок Bearer
+ */
+const authHeader = (user: AuthUser) => ({
     Authorization: `Bearer ${signJwt(user)}`,
 });
 
@@ -79,4 +125,9 @@ export {
     seedUser,
     signJwt,
     authHeader,
+};
+
+export type {
+    AuthUser,
+    TestApp,
 };

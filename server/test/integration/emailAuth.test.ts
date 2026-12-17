@@ -10,6 +10,7 @@ import {
     seedUser,
     authHeader,
     BOT_TOKEN,
+    type TestApp,
 } from '../helpers/testApp';
 import { buildInitData } from '../fixtures/buildInitData';
 import { resetLoginAttemptsForTests } from '../../auth/emailProvider';
@@ -19,9 +20,10 @@ import {
 } from '../../../shared/contracts/auth';
 
 describe('email auth integration', () => {
-    let app;
-    let sentMails;
-    let sendMail;
+    let app: TestApp;
+    /** Письма, которые принял тестовый транспорт. Читаем из них сырой токен. */
+    let sentMails: Array<{ text?: string }>;
+    let sendMail: (mail: { text?: string }) => Promise<void>;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -35,7 +37,7 @@ describe('email auth integration', () => {
         await clearTestDb();
         resetLoginAttemptsForTests();
         sentMails = [];
-        sendMail = vi.fn(async (opts) => {
+        sendMail = vi.fn(async (opts: { text?: string }) => {
             sentMails.push(opts);
         });
         app = createTestApp({ sendMail });

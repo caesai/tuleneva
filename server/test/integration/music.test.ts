@@ -17,6 +17,8 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type AuthUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const mp3 = Buffer.concat([Buffer.from('ID3'), Buffer.alloc(32, 1)]);
@@ -43,7 +45,7 @@ const readObject = async (
 };
 
 describe('music API', () => {
-    let app;
+    let app: TestApp;
     let storage: MemoryObjectStorage;
 
     beforeAll(async () => {
@@ -60,7 +62,7 @@ describe('music API', () => {
         app = createTestApp({ objectStorage: storage });
     });
 
-    const upload = (user, fields: { title?: string; credits?: string } = {}) => request(app)
+    const upload = (user: AuthUser, fields: { title?: string; credits?: string } = {}) => request(app)
         .post('/api/music/tracks')
         .set(authHeader(user))
         .field('title', fields.title ?? 'Ночь')
@@ -291,7 +293,7 @@ describe('music API', () => {
         failedCover[3] = 0x47;
         failedCover[8] = 4;
         const originalSave = MusicTrack.prototype.save;
-        MusicTrack.prototype.save = function saveFails(this: { _id?: { toString(): string } }, ...args) {
+        MusicTrack.prototype.save = function saveFails(this: { _id?: { toString(): string } }, ...args: Parameters<typeof originalSave>) {
             if (String(this._id) === id) {
                 return Promise.reject(new Error('simulated save failure'));
             }
