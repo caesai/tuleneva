@@ -3,8 +3,8 @@
  * Плеер на записи берёт лёгкий WebP, не полный JPEG. Карточки каталога остаются на /cover.
  * Синглы — опубликованные записи, которых нет ни в одном опубликованном альбоме или плейлисте.
  * Прямая ссылка и `?track=` останавливаются в конце. Переход из каталога продолжает порядок альбома.
- * Навигация — общая липкая шапка: логотип на каталоге, назад и «Поделиться» на записи.
- * Старт, дослушивание и шаринг пишут анонимную статистику.
+ * Навигация — общая липкая шапка: логотип на каталоге, назад, «Скачать» и «Поделиться» на записи.
+ * Старт, дослушивание и шаринг пишут анонимную статистику. Скачивание в неё не входит.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
@@ -29,6 +29,7 @@ import { captureListenSource } from '@/music/listenStats.ts';
 import type { IMusicCatalog, IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
+import { DownloadTrackLink } from './DownloadTrackLink.tsx';
 import { SharePageButton } from './SharePageButton.tsx';
 import { TrackRows } from './TrackRows.tsx';
 import { useCanonicalMusicPath } from './useCanonicalMusicPath.ts';
@@ -239,12 +240,27 @@ export const MusicPage: React.FC = () => {
                 holdTop
             >
                 {track ? (
-                    <SharePageButton
-                        title={`${track.title} — Тюленева 25`}
-                        url={toAbsoluteUrl(trackPublicPath(track.slug || track.id))}
-                        trackId={track.id}
-                        albumId={track.albumId}
-                    />
+                    <>
+                        <DownloadTrackLink
+                            className={css.shareButton}
+                            id={track.id}
+                            title={track.title}
+                            credits={track.credits}
+                            audioVersion={track.audioVersion}
+                            coverVersion={track.coverVersion}
+                            albumTitle={album?.title ?? null}
+                            trackNumber={selectedIndex >= 0 ? selectedIndex + 1 : null}
+                            trackCount={album ? order.length : null}
+                            artworkFromId={!track.hasCover && album?.hasCover ? album.id : null}
+                            artworkCoverVersion={!track.hasCover && album?.hasCover ? album.coverVersion : null}
+                        />
+                        <SharePageButton
+                            title={`${track.title} — Тюленева 25`}
+                            url={toAbsoluteUrl(trackPublicPath(track.slug || track.id))}
+                            trackId={track.id}
+                            albumId={track.albumId}
+                        />
+                    </>
                 ) : null}
             </AppHeader>
             <div className={css.page}>

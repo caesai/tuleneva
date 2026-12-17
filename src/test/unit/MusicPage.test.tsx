@@ -15,22 +15,15 @@ vi.mock('@/hooks/usePageMeta.ts', () => ({
     usePageMeta: vi.fn(),
 }));
 
-vi.mock('@/api/music.api.ts', () => ({
-    fetchMusicCatalog: vi.fn(),
-    fetchPublishedTrack: vi.fn(),
-    fetchCollection: vi.fn(),
-    trackAudioUrl: (id: string, version?: number) => `/api/music/tracks/${id}/audio?v=${version ?? 0}`,
-    trackCoverUrl: (id: string, version?: number) => `/api/music/tracks/${id}/cover?v=${version ?? 0}`,
-    trackCoverThumbUrl: (id: string, version?: number) => `/api/music/tracks/${id}/thumb?v=${version ?? 0}`,
-    trackCoverDisplayUrl: (id: string, version?: number, width = 960) => (
-        `/api/music/tracks/${id}/display?v=${version ?? 0}&w=${width}`
-    ),
-    collectionCoverUrl: (id: string, version?: number) => `/api/music/collections/${id}/cover?v=${version ?? 0}`,
-    collectionCoverThumbUrl: (id: string, version?: number) => `/api/music/collections/${id}/thumb?v=${version ?? 0}`,
-    collectionCoverDisplayUrl: (id: string, version?: number, width = 960) => (
-        `/api/music/collections/${id}/display?v=${version ?? 0}&w=${width}`
-    ),
-}));
+vi.mock('@/api/music.api.ts', async () => {
+    const actual = await vi.importActual<typeof import('@/api/music.api.ts')>('@/api/music.api.ts');
+    return {
+        ...actual,
+        fetchMusicCatalog: vi.fn(),
+        fetchPublishedTrack: vi.fn(),
+        fetchCollection: vi.fn(),
+    };
+});
 
 /** `querySelector` ломается на `&` в адресе кадра. */
 const imageSrcs = (): Array<string | null> => (
@@ -128,6 +121,10 @@ describe('MusicPage', () => {
         expect(screen.queryByText('Тюленева 25')).not.toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'На главную' })).toHaveAttribute('href', '/');
         expect(screen.getByRole('link', { name: 'Ссылка на «Одна»' })).toHaveAttribute('href', '/music/track/odna');
+        const download = screen.getByRole('link', { name: 'Скачать «Одна»' });
+        expect(download).toHaveAttribute('download', 'Одна.mp3');
+        expect(download.getAttribute('href')).toContain('/api/music/tracks/solo/download?');
+        expect(download.getAttribute('href')).not.toContain('from=');
         expect(screen.queryByText('Студия')).not.toBeInTheDocument();
         expect(play).not.toHaveBeenCalled();
     });
@@ -139,7 +136,10 @@ describe('MusicPage', () => {
         }));
         const user = userEvent.setup();
         renderMusic('/music/a');
-        expect(await screen.findByRole('button', { name: 'Слушать: Ночь' })).toBeInTheDocument();
+        const download = await screen.findByRole('link', { name: 'Скачать «Ночь»' });
+        expect(download).toHaveAttribute('download', 'Ночь.mp3');
+        expect(download.getAttribute('href')).toContain('/api/music/tracks/a/download?');
+        expect(screen.getByRole('button', { name: 'Слушать: Ночь' })).toBeInTheDocument();
         expect(play).not.toHaveBeenCalled();
         await user.click(screen.getByRole('button', { name: 'Слушать: Ночь' }));
         expect(play).toHaveBeenCalled();
@@ -165,6 +165,11 @@ describe('MusicPage', () => {
         const user = userEvent.setup();
         renderMusic('/music/album/alb');
         expect(await screen.findByRole('heading', { name: 'Север' })).toBeInTheDocument();
+        const nightDownload = screen.getByRole('link', { name: 'Скачать «Ночь»' });
+        expect(nightDownload).toHaveAttribute('download', 'Ночь.mp3');
+        expect(nightDownload.getAttribute('href')).toContain('/api/music/tracks/a/download?');
+        expect(nightDownload.getAttribute('href')).toContain('from=alb');
+        expect(screen.getByRole('link', { name: 'Скачать «День»' }).getAttribute('href')).toContain('from=alb');
         expect(screen.getByRole('heading', { name: 'Музыка' })).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Вся музыка' })).toHaveAttribute('href', '/music');
         expect(screen.getByRole('button', { name: 'Поделиться' })).toBeInTheDocument();
@@ -232,6 +237,8 @@ describe('MusicPage', () => {
         renderMusic('/music/album/alb');
         const hero = '/api/music/collections/alb/display?v=3&w=1200';
         expect(await screen.findByRole('img', { name: 'Обложка «Север»' })).toHaveAttribute('src', hero);
+        expect(screen.getByRole('link', { name: 'Скачать «Ночь»' }).getAttribute('href')).not.toContain('from=');
+        expect(screen.getByRole('link', { name: 'Скачать «День»' }).getAttribute('href')).toContain('c=4');
         expect(document.querySelectorAll('img[src="/api/music/tracks/a/thumb?v=2"]')).toHaveLength(1);
         expect(document.querySelectorAll('img[src="/api/music/tracks/b/thumb?v=4"]')).toHaveLength(1);
         expect(document.querySelector('img[src*="/cover?"]')).toBeNull();
@@ -250,16 +257,22 @@ describe('MusicPage', () => {
         }));
     });
 
-    it('на странице записи плеер берёт лёгкий кадр, шаринг остаётся на полном файле', async () => {
+    it('на странице записи плеер берёт лёгкий кадр, скачивание не подменяет поток', async () => {
         Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
         Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 });
         vi.mocked(fetchPublishedTrack).mockResolvedValue({
             ...track('a', 'Ночь'),
             hasCover: true,
             coverVersion: 4,
+            audioVersion: 2,
         });
         renderMusic('/music/a');
-        expect(await screen.findByRole('img', { name: 'Обложка «Ночь»' })).toHaveAttribute(
+        const download = await screen.findByRole('link', { name: 'Скачать «Ночь»' });
+        expect(download.getAttribute('href')).toContain('v=2');
+        expect(download.getAttribute('href')).toContain('c=4');
+        expect(download.getAttribute('href')).not.toContain('from=');
+        expect(document.querySelector('audio')?.getAttribute('src')).toContain('/api/music/tracks/a/audio?v=2');
+        expect(screen.getByRole('img', { name: 'Обложка «Ночь»' })).toHaveAttribute(
             'src',
             '/api/music/tracks/a/display?v=4&w=960',
         );
@@ -310,6 +323,7 @@ describe('MusicPage', () => {
         const user = userEvent.setup();
         renderMusic('/music/playlist/pl');
         expect(await screen.findByText('Плейлист')).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'Скачать «Ночь»' }).getAttribute('href')).not.toContain('from=');
         await user.click(screen.getByRole('button', { name: 'Поделиться' }));
         expect(share).toHaveBeenCalledWith({
             title: 'Вечер — Тюленева 25',

@@ -2,6 +2,7 @@
  * @file Каталог музыки, публикация и статистика прослушиваний.
  * Черновики и сводку пишет и читает только super_admin. События /music шлёт страница сама.
  * Крупный кадр страницы — /display, список — /thumb, шаринг и полный файл — /cover и og.jpg.
+ * Скачивание — /download: сервер вписывает ID3 и отдаёт вложение.
  */
 import type {
     IMusicCatalog,
@@ -14,6 +15,7 @@ import {
     COVER_PAGE_FALLBACK_WIDTH,
     type CoverPageWidth,
 } from '../../shared/coverPage.ts';
+import { trackDownloadSearch, type TrackDownloadQuery } from '../../shared/musicDownload.ts';
 
 /**
  * Заголовок Authorization без Content-Type, чтобы браузер сам выставил multipart.
@@ -85,6 +87,18 @@ const mediaVersionQuery = (version?: number | null): string => {
  */
 export const trackAudioUrl = (id: string, version?: number | null): string => (
     `/api/music/tracks/${id}/audio?${mediaVersionQuery(version)}`
+);
+
+/**
+ * URL скачивания MP3 с ID3. `v` и `m` меняются вместе с байтами и текстом.
+ * Сервер всё равно не кэширует ответ и читает свежие поля из базы.
+ * @param track Карточка и, если страница знает, альбом или подборка-запас обложки
+ * @returns Путь
+ */
+export const trackDownloadUrl = (
+    track: TrackDownloadQuery & { id: string },
+): string => (
+    `/api/music/tracks/${encodeURIComponent(track.id)}/download?${trackDownloadSearch(track)}`
 );
 
 /**

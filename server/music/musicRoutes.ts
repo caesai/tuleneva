@@ -1,6 +1,7 @@
 /**
  * @file Публичный каталог, анонимные события прослушивания и публикация.
  * Пишет каталог только super_admin. События принимает любой гость.
+ * Скачивание собирает ID3 при отдаче и не пишет событие прослушивания.
  */
 import express, { type Request, type RequestHandler, type Response } from 'express';
 import mongoose from 'mongoose';
@@ -37,6 +38,7 @@ import {
     toManageTrack,
     toPublicTrack,
 } from './musicPresenter';
+import { sendTrackDownload } from './musicDownload';
 import { isMp3, parseMusicText } from './musicValidation';
 import { parseMultipart } from './parseMultipart';
 import { backfillMusicSlugs, ensureTrackSlug, findTrackByRef } from './musicSlugs';
@@ -574,6 +576,15 @@ export const createMusicRouter = ({
      * @description MP3 с поддержкой Range. Черновик — только super_admin.
      */
     router.get('/tracks/:id/audio', optionalAuthenticate, sendMedia('audio'));
+
+    /**
+     * @route GET /api/music/tracks/:id/download
+     * @description MP3 вложением с ID3v2 по текущим полям. Черновик — только super_admin.
+     * Поток `/audio` и `music_events` не меняются. Ответ не кэшируется.
+     */
+    router.get('/tracks/:id/download', optionalAuthenticate, async (req, res) => {
+        await sendTrackDownload(req, res, objectStorage, routeParam(req.params.id));
+    });
 
     /**
      * @route GET /api/music/tracks/:id/cover

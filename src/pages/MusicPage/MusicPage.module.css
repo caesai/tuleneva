@@ -262,6 +262,11 @@
     display: block;
 }
 
+.rowActions {
+    display: flex;
+    align-items: center;
+}
+
 .share,
 .shareButton {
     display: grid;
@@ -298,7 +303,7 @@
         grid-template-columns: 1fr auto;
     }
 
-    .share {
+    .rowActions {
         grid-column: 2;
     }
 }

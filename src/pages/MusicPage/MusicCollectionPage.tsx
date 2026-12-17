@@ -2,7 +2,7 @@
  * @file Страница альбома или плейлиста: обложка, текст и плеер по порядку подборки.
  * Крупный кадр — лёгкий WebP. Плеер берёт тот же адрес, если обложка записи та же.
  * Конец записи включает следующую в этом порядке и останавливается на последней.
- * Назад и «Поделиться» живут в общей липкой шапке.
+ * Назад и «Поделиться» живут в общей липкой шапке. «Скачать» — на каждой строке.
  * Прослушивание и шаринг пишут анонимную статистику с меткой источника.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -235,6 +235,10 @@ export const MusicCollectionPage: React.FC = () => {
                             currentId={trackId}
                             playing={playing}
                             fallbackCoverUrl={collection.hasCover ? collectionCoverThumbUrl(collection.id, collection.coverVersion) : null}
+                            artworkFromId={collection.hasCover ? collection.id : null}
+                            artworkCoverVersion={collection.hasCover ? collection.coverVersion : null}
+                            albumTitle={collection.type === 'album' ? collection.title : null}
+                            numberTracks={collection.type === 'album'}
                             onSelect={setTrackId}
                             onPress={pressRow}
                         />
