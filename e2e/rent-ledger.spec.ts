@@ -191,7 +191,15 @@ test('админ видит цели, участник не видит чужи�
         payerName: 'Пётр',
         note: 'перевод',
     });
-    await page.getByRole('button', { name: 'Анна' }).click();
+    await expect(page.getByRole('region', { name: 'Участники' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Анна' })).toHaveCount(0);
+    await page.getByRole('button', { name: /^Участники/ }).click();
+    const people = page.getByRole('region', { name: 'Участники' });
+    const anna = people.getByRole('button', { name: 'Анна' });
+    await expect(anna).toBeVisible();
+    await expect(anna.getByText('@anna')).toBeVisible();
+    await expect(anna.getByText('Пользователь')).toBeVisible();
+    await anna.click();
     await expect(page.getByRole('article', { name: 'Анна' }).getByRole('button', { name: 'Убрать из списка' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Оплачено' })).toHaveCount(0);
 

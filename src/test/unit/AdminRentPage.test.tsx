@@ -149,8 +149,9 @@ describe('AdminRentPage', () => {
         expect(within(totals).getByText('Доход 0 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('До целей ещё 46 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByRole('progressbar', { name: 'Аренда' })).toHaveAttribute('aria-valuenow', '4000');
-        expect(within(totals).getByRole('button', { name: 'Анна' })).toBeInTheDocument();
-        expect(within(totals).getByRole('button', { name: 'Борис' })).toBeInTheDocument();
+        expect(within(totals).queryByRole('button', { name: 'Анна' })).not.toBeInTheDocument();
+        expect(within(totals).queryByRole('button', { name: 'Борис' })).not.toBeInTheDocument();
+        expect(within(screen.getByRole('button', { name: /^Участники/ })).getByText('2')).toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Оплачено' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Частично' })).not.toBeInTheDocument();
         expect(screen.queryByRole('button', { name: 'Списать' })).not.toBeInTheDocument();
@@ -278,10 +279,57 @@ describe('AdminRentPage', () => {
         await user.click(screen.getByRole('button', { name: 'Добавить' }));
         expect(APIAddRentContributor).toHaveBeenCalledWith({ userId: guestId });
 
+        await user.click(screen.getByRole('button', { name: /^Участники/ }));
         await user.click(screen.getByRole('button', { name: 'Анна' }));
         await user.click(screen.getByRole('button', { name: 'Убрать из списка' }));
         await user.click(screen.getByRole('button', { name: 'Убрать' }));
         expect(APIRemoveRentContributor).toHaveBeenCalledWith(annaId);
         expect(screen.queryByRole('button', { name: 'Стереть историю' })).not.toBeInTheDocument();
+    });
+
+    it('открывает участников общей карточкой пользователя', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
+        expect(within(totals).queryByText('Участники')).not.toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Участники' })).not.toBeInTheDocument();
+
+        await user.click(screen.getByRole('button', { name: /^Участники/ }));
+        const people = screen.getByRole('region', { name: 'Участники' });
+        const anna = within(people).getByRole('button', { name: 'Анна' });
+        expect(anna).toHaveAttribute('aria-haspopup', 'dialog');
+        expect(within(anna).getByText('Анна')).toBeInTheDocument();
+        expect(within(anna).getByText('Пользователь')).toBeInTheDocument();
+        expect(within(anna).getByText('@anna')).toBeInTheDocument();
+        expect(within(anna).getByText('А')).toBeInTheDocument();
+        expect(within(people).getByRole('button', { name: 'Борис' })).toBeInTheDocument();
+
+        await user.click(anna);
+        expect(screen.getByRole('button', { name: 'Убрать из списка' })).toBeInTheDocument();
+        expect(screen.queryByRole('region', { name: 'Участники' })).not.toBeInTheDocument();
+    });
+
+    it('в пустом списке участников нет счётчика', async () => {
+        const user = userEvent.setup();
+        vi.mocked(APIGetRentAdmin).mockResolvedValue(ok({
+            ...ledger,
+            contributors: [],
+        }));
+        render(
+            <MemoryRouter>
+                <AdminRentPage />
+            </MemoryRouter>,
+        );
+
+        await screen.findByRole('region', { name: 'Итоги месяца' });
+        const peopleButton = screen.getByRole('button', { name: 'Участники' });
+        expect(within(peopleButton).queryByText('0')).not.toBeInTheDocument();
+        await user.click(peopleButton);
+        expect(screen.getByText('В списке участников пока никого.')).toBeInTheDocument();
     });
 });

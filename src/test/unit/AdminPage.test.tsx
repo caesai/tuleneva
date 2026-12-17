@@ -95,7 +95,12 @@ describe('AdminPage', () => {
         expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
         expect(screen.queryByRole('link', { name: 'Аренда студии' })).not.toBeInTheDocument();
         expect(screen.queryByRole('link', { name: 'Статистика броней' })).not.toBeInTheDocument();
-        expect(await screen.findByText('Guest')).toBeInTheDocument();
+        const guestName = await screen.findByText('Guest');
+        const guestCard = guestName.closest('article');
+        expect(guestCard).not.toBeNull();
+        expect(within(guestCard as HTMLElement).getByText('Гость')).toBeInTheDocument();
+        expect(within(guestCard as HTMLElement).getByText('без username')).toBeInTheDocument();
+        expect(within(guestCard as HTMLElement).getByRole('button', { name: 'Действия Guest' })).toBeInTheDocument();
     });
 
     it('повторяет список пользователей один раз после 403', async () => {
