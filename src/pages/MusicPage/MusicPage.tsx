@@ -92,41 +92,68 @@ export const MusicPage: React.FC = () => {
     /** Уже загруженный экран. Смена hex → slug не сбрасывает плеер. */
     const loadedKey = useRef<string | null>(null);
     const loadedReload = useRef(0);
+    /**
+     * Запись для проверки «тот же экран» без подписки эффекта.
+     * `track` в зависимостях обрывал загрузку: setTrack снимал эффект,
+     * повторный прогон выходил по sameTrack и не доходил до setLoading(false).
+     */
+    const trackRef = useRef(track);
+    trackRef.current = track;
+    /**
+     * Текущий запрос. Cleanup помечает его отменённым.
+     * Ранний выход того же экрана (id → slug, повтор StrictMode) снимает отмену,
+     * чтобы загрузка дошла до setLoading(false).
+     */
+    const loadToken = useRef<{ cancelled: boolean } | null>(null);
 
     useEffect(() => {
+        const currentTrack = trackRef.current;
         const sameTrack = Boolean(
-            track && trackId && (track.id === trackId || track.slug === trackId),
+            currentTrack && trackId && (currentTrack.id === trackId || currentTrack.slug === trackId),
         );
+        /**
+         * Повтор того же экрана не стартует загрузку заново.
+         * Cleanup уже пометил запрос отменённым; для смены id → slug это ложная отмена.
+         */
+        const keepCurrentLoad = () => {
+            if (loadToken.current) {
+                loadToken.current.cancelled = false;
+            }
+        };
         if (sameTrack && loadedReload.current === reloadKey) {
             loadedKey.current = trackId ?? null;
+            keepCurrentLoad();
             return undefined;
         }
         if (
             !trackId
             && loadedKey.current === 'catalog'
             && loadedReload.current === reloadKey
-            && track === null
+            && currentTrack === null
         ) {
+            keepCurrentLoad();
             return undefined;
         }
         loadedKey.current = trackId ?? 'catalog';
         loadedReload.current = reloadKey;
-        let cancelled = false;
+        const token = { cancelled: false };
+        loadToken.current = token;
         setLoading(true);
         setError(null);
         setMissing(false);
         const run = async () => {
             if (!trackId) {
                 const next = await fetchMusicCatalog();
-                if (!cancelled) {
-                    setCatalog(next);
-                    setTrack(null);
-                    setAlbum(null);
+                if (token.cancelled) {
+                    return;
                 }
+                setCatalog(next);
+                setTrack(null);
+                setAlbum(null);
                 return;
             }
             const nextTrack = await fetchPublishedTrack(trackId);
-            if (cancelled) {
+            if (token.cancelled) {
                 return;
             }
             if (!nextTrack) {
@@ -139,34 +166,36 @@ export const MusicPage: React.FC = () => {
             if (nextTrack.albumId) {
                 try {
                     const nextAlbum = await fetchCollection(nextTrack.albumId);
-                    if (!cancelled) {
-                        setAlbum(nextAlbum.type === 'album' ? nextAlbum : null);
+                    if (token.cancelled) {
+                        return;
                     }
+                    setAlbum(nextAlbum.type === 'album' ? nextAlbum : null);
                 } catch {
-                    if (!cancelled) {
-                        setAlbum(null);
+                    if (token.cancelled) {
+                        return;
                     }
+                    setAlbum(null);
                 }
-            } else if (!cancelled) {
+            } else if (!token.cancelled) {
                 setAlbum(null);
             }
         };
         run()
             .catch((err: unknown) => {
-                if (!cancelled) {
+                if (!token.cancelled) {
                     setError(err instanceof Error ? err.message : 'Не удалось загрузить музыку.');
                 }
             })
             .finally(() => {
-                if (!cancelled) {
+                if (!token.cancelled) {
                     setSettledView(trackId ?? 'catalog');
                     setLoading(false);
                 }
             });
         return () => {
-            cancelled = true;
+            token.cancelled = true;
         };
-    }, [reloadKey, track, trackId]);
+    }, [reloadKey, trackId]);
 
     useEffect(() => {
         if (playOnOpen && track && (track.id === trackId || track.slug === trackId)) {
