@@ -149,6 +149,7 @@ Node 20 (см. `.node-version`). Integration-тесты используют in-
 | POST | `/api/auth/invite/revoke` | Админ: закрыть инвайт по `{ code }` |
 | GET | `/api/auth/invite/history` | Админ: живые инвайты и история (пока TTL не стёр) |
 | GET | `/api/auth/invite/validate/:code` | Проверка кода |
+| POST | `/api/auth/migrate/telegram-identities` | Админ (JWT): дописать telegram identity тем, у кого есть только legacy `telegram_id`. Ответ `{ migrated }`. При старте API тот же проход идёт сам |
 
 Лимиты по IP живут в памяти одного процесса (окно — минута). Ответ при превышении: `429` и JSON `{ "message": "..." }`. За Nginx клиент берётся из `X-Forwarded-For`, если `TRUST_PROXY` доверяет этот хоп (по умолчанию `loopback`). Шаблон Nginx должен слать и `X-Forwarded-For`, и `X-Real-IP`; CD этот файл не выкладывает.
 
@@ -309,9 +310,12 @@ tuleneva/
 │   ├── auth/               # authRoutes, providers, inviteService, rateLimit
 │   ├── booking/            # createBooking — book/cancel/day/month
 │   ├── music/              # каталог, события, публикация
+│   ├── notifications/      # личные уведомления админам в Telegram
+│   ├── rent/               # журнал целей и общий котёл
 │   ├── storage/            # local / S3, ключи объектов
 │   ├── seo/                # HTML /music и JPEG Open Graph
 │   ├── realtime/           # createBroadcast — publish /ws
+│   ├── scripts/            # дамп Mongo, архив медиа, проверка prod-require
 │   ├── telegram/           # createBot, команды расписания
 │   ├── models/
 │   ├── dist/index.cjs      # esbuild-бандл для VPS
@@ -329,8 +333,19 @@ tuleneva/
 │   ├── contracts/          # Zod-схемы API
 │   ├── roleLattice.ts      # решётка ролей (server + client)
 │   ├── studioHours.ts      # часы студии и «слот в прошлом»
+│   ├── bookingStats.ts     # сводка броней за месяц Москвы
+│   ├── rentLedger.ts       # цели студии и общий котёл
+│   ├── musicSlug.ts        # публичные адреса музыки
+│   ├── musicListen.ts      # события прослушивания
+│   ├── musicDownload.ts    # имя и query скачиваемого MP3
+│   ├── coverPage.ts        # ширины кадра обложки
+│   ├── pageMetaHtml.ts     # title, meta и Open Graph
 │   └── test/               # roleMatrix для server + client
-├── deploy/                 # remote-release.sh, systemd, nginx
+├── deploy/                 # remote-release.sh, systemd, nginx, cloudflare-telegram-proxy.js
+├── e2e/                    # Playwright (CI этот шаг не запускает)
+├── scripts/
+│   └── generate-qr.mjs     # макет QR и логотипа
 ├── docs/
+├── AGENTS.md               # правила для агентов
 └── README.md
 ```

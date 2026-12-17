@@ -13,10 +13,17 @@
 | `src/music/` | События плеера и подготовка обложек |
 | `server/` | **Бэкенд**: Express, Mongoose, Telegraf (TypeScript → бандл `dist/index.cjs`) |
 | `server/music/` | Каталог, события прослушивания, публикация |
+| `server/rent/` | Журнал целей студии и общий котёл |
+| `server/notifications/` | Личные уведомления админам в Telegram |
 | `server/storage/` | Объектное хранилище: local или S3 |
 | `server/seo/` | HTML для `/music` и JPEG Open Graph |
-| `shared/` | Общее между клиентом и сервером: Zod-контракты, `roleLattice`, `studioHours`, `roleMatrix` |
+| `server/scripts/` | Дамп Mongo, архив медиа, проверка production requires |
+| `shared/` | Общее между клиентом и сервером: Zod-контракты, `roleLattice`, `studioHours`, `roleMatrix`, `bookingStats`, `rentLedger`, `musicSlug`, `musicListen`, `musicDownload`, `coverPage`, `pageMetaHtml` |
+| `deploy/cloudflare-telegram-proxy.js` | Worker: исходящий Bot API и входящий `/hook` |
+| `e2e/` | Playwright (`npm run test:e2e`; CI не запускает) |
+| `scripts/generate-qr.mjs` | Макет QR и логотипа |
 | `docs/` | Handoff и доменная документация |
+| `AGENTS.md` | Этот документ: правила для агентов |
 
 **Не путать:** изменения API — в `server/`; вызовы API и UI — в `src/`. Синхронизировать оба слоя при смене контрактов.
 
