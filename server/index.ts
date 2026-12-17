@@ -28,6 +28,7 @@ import {
 } from './telegram/createBot';
 import { createBroadcast } from './realtime/createBroadcast';
 import { isStealthMode } from './config/stealthMode';
+import { caughtLog } from './caughtError';
 import { authorizeListedSocket } from './auth/calendarAccess';
 import { createObjectStorageFromEnv } from './storage/createObjectStorage';
 import { backfillMusicSlugs } from './music/musicSlugs';
@@ -269,7 +270,7 @@ const gracefulShutdown = (signal: string) => {
             await mongoose.connection.close();
             console.log('MongoDB connection closed');
         } catch (err) {
-            console.error('MongoDB close failed:', err?.message || err);
+            console.error('MongoDB close failed:', caughtLog(err));
         }
 
         clearTimeout(forceTimer);

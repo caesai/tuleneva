@@ -192,6 +192,25 @@ export const sendAlbumDownload = async (
     let dir: string | null = null;
     let aborted = false;
     const isAborted = () => aborted || res.destroyed;
+
+    /**
+     * Удаляет каталог сборки до конца ответа.
+     * `res.json()` завершает HTTP раньше, чем `finally` дождётся `fs.rm`,
+     * и проверка временных файлов видит каталог, который уже удаляется.
+     * Неуспех оставляет путь: `finally` повторит удаление и запишет ошибку, статус не меняется.
+     */
+    const discardWorkDir = async (): Promise<void> => {
+        if (!dir) {
+            return;
+        }
+        try {
+            await fs.rm(dir, { recursive: true, force: true });
+            dir = null;
+        } catch {
+            // Повтор и лог — в finally. Ответ клиенту остаётся тем, который уже выбран.
+        }
+    };
+
     const onClose = () => {
         // `close` у успешного ответа может прийти в том же тике, что и `finish`,
         // ещё до `writableFinished`. Микрозадача отличает обрыв от нормального конца.
@@ -234,6 +253,7 @@ export const sendAlbumDownload = async (
         }
         if (files.length === 0) {
             if (!isAborted() && !res.headersSent) {
+                await discardWorkDir();
                 res.status(404).json({ message: 'В альбоме нет записей для скачивания.' });
             }
             return;
@@ -281,6 +301,7 @@ export const sendAlbumDownload = async (
         }
         console.error('Album download failed:', err);
         if (!res.headersSent) {
+            await discardWorkDir();
             res.status(500).json({ message: 'Не удалось собрать архив.' });
         } else if (!res.writableEnded) {
             res.destroy();
@@ -288,8 +309,8 @@ export const sendAlbumDownload = async (
     } finally {
         res.off('close', onClose);
         if (dir) {
-            await fs.rm(dir, { recursive: true, force: true }).catch((err) => {
-                console.error('Album zip cleanup failed:', err);
+            await fs.rm(dir, { recursive: true, force: true }).catch((cleanupErr: unknown) => {
+                console.error('Album zip cleanup failed:', cleanupErr);
             });
         }
         releaseAlbumZip();

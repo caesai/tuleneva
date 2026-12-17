@@ -3,6 +3,7 @@
  * createApp получает publish как broadcastUpdate; тесты подключают фейковых клиентов через addClient.
  */
 import { WebSocketServer } from 'ws';
+import { caughtLog } from '../caughtError';
 
 /** @description Интервал ping для удержания соединения за Nginx (мс). */
 const HEARTBEAT_MS = 25000;
@@ -152,7 +153,7 @@ const createBroadcast = (options: BroadcastOptions = {}): Broadcast => {
                 });
                 wss.close();
             } catch (err) {
-                console.warn('WebSocket close:', err?.message || err);
+                console.warn('WebSocket close:', caughtLog(err));
             }
         };
 

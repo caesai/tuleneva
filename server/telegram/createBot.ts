@@ -17,6 +17,7 @@ import {
     formatMyBookings,
     moscowTodayTomorrow,
 } from './scheduleMessages';
+import { caughtLog } from '../caughtError';
 
 /**
  * Слоты дня для команд бота.
@@ -294,7 +295,7 @@ const createBot = ({
             const { today } = moscowTodayTomorrow();
             await replyHere(ctx, await buildDayMessage(today, 'Сегодня'));
         } catch (err) {
-            console.error('Bot /today failed:', err?.message || err);
+            console.error('Bot /today failed:', caughtLog(err));
             await replyHere(ctx, 'Не удалось загрузить расписание.');
         }
     });
@@ -307,7 +308,7 @@ const createBot = ({
             const { tomorrow } = moscowTodayTomorrow();
             await replyHere(ctx, await buildDayMessage(tomorrow, 'Завтра'));
         } catch (err) {
-            console.error('Bot /tomorrow failed:', err?.message || err);
+            console.error('Bot /tomorrow failed:', caughtLog(err));
             await replyHere(ctx, 'Не удалось загрузить расписание.');
         }
     });
@@ -320,7 +321,7 @@ const createBot = ({
             const { today } = moscowTodayTomorrow();
             await replyHere(ctx, await buildFreeMessage(today));
         } catch (err) {
-            console.error('Bot /free failed:', err?.message || err);
+            console.error('Bot /free failed:', caughtLog(err));
             await replyHere(ctx, 'Не удалось загрузить расписание.');
         }
     });
@@ -347,7 +348,7 @@ const createBot = ({
             const rehearsals = await loadMyRehearsals(user._id, startOfDayUtc(today));
             await replyHere(ctx, formatMyBookings(rehearsals, String(user._id)));
         } catch (err) {
-            console.error('Bot /my failed:', err?.message || err);
+            console.error('Bot /my failed:', caughtLog(err));
             await replyHere(ctx, 'Не удалось загрузить ваши брони.');
         }
     });
@@ -378,7 +379,7 @@ const createBot = ({
             ];
             await replyHere(ctx, lines.join('\n'));
         } catch (err) {
-            console.error('Bot /chatid failed:', err?.message || err);
+            console.error('Bot /chatid failed:', caughtLog(err));
             await replyHere(ctx, 'Ошибка.');
         }
     });
@@ -416,7 +417,7 @@ const registerBotCommands = async (bot: Telegraf) => {
     } catch (err) {
         console.error(
             'Telegram setMyCommands failed:',
-            err && err.message ? err.message : err,
+            caughtLog(err),
         );
     }
 };
@@ -457,7 +458,7 @@ const startBotTransport = async ({
         } catch (err) {
             console.error(
                 'Telegram setWebhook failed; API stays up. Check TELEGRAM_API_ROOT / TELEGRAM_WEBHOOK_URL:',
-                err && err.message ? err.message : err,
+                caughtLog(err),
             );
         }
         return 'webhook';
@@ -466,7 +467,7 @@ const startBotTransport = async ({
     bot.launch().catch((err) => {
         console.error(
             'Telegram bot.launch failed; API stays up. Check TELEGRAM_API_ROOT / network to Telegram:',
-            err && err.message ? err.message : err,
+            caughtLog(err),
         );
     });
     console.log('Telegram bot long polling started');
@@ -484,7 +485,7 @@ const stopBotSafely = (bot: Telegraf, signal: string) => {
     } catch (err) {
         console.warn(
             'Telegram bot.stop skipped:',
-            err && err.message ? err.message : err,
+            caughtLog(err),
         );
     }
 };

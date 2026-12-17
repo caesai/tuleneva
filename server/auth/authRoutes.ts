@@ -35,6 +35,7 @@ import {
 } from './emailProvider';
 import { safeNotify } from '../notifications/telegramNotify';
 import { createPresetRateLimiter } from './rateLimit';
+import { caughtMessage } from '../caughtError';
 
 /**
  * Статус HTTP для ошибок email-провайдера.
@@ -168,7 +169,7 @@ const createAuthRouter = ({
             res.status(200).json(buildAuthResponse(user, token, 'telegram'));
         } catch (err) {
             console.error('Telegram login error:', err);
-            res.status(401).json({ valid: false, message: err.message || 'Auth error' });
+            res.status(401).json({ valid: false, message: caughtMessage(err) || 'Auth error' });
         }
     });
 
@@ -277,10 +278,11 @@ const createAuthRouter = ({
             }
         } catch (err) {
             console.error('Invite use error:', err);
-            const status = err.message?.includes('required') ? 400 : 500;
+            const message = caughtMessage(err);
+            const status = message?.includes('required') ? 400 : 500;
             res.status(status).json({
                 valid: false,
-                message: err.message || 'Failed to use invite code.',
+                message: message || 'Failed to use invite code.',
             });
         }
     });
