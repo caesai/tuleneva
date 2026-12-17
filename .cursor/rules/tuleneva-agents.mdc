@@ -10,8 +10,9 @@ alwaysApply: true
 ## Архитектура
 
 - **Клиент** `src/` — React, TS, API в `src/api/`, auth в `AuthContext` + `auth.api.ts`
-- **Сервер** `server/` — Express через `createApp()` в `app.ts`, auth в `server/auth/` (TypeScript)
-- **Общее** `shared/contracts/`, `shared/roleLattice.ts`, `shared/studioHours.ts`, `shared/test/roleMatrix.ts`
+- **Сервер** `server/` — Express через `createApp()` в `app.ts`, auth в `server/auth/` (TypeScript). Рядом: `server/rent/`, `server/notifications/`, `server/scripts/`
+- **Общее** `shared/contracts/`, `shared/roleLattice.ts`, `shared/studioHours.ts`, `shared/bookingStats.ts`, `shared/rentLedger.ts`, `shared/musicSlug.ts`, `shared/musicListen.ts`, `shared/musicDownload.ts`, `shared/coverPage.ts`, `shared/pageMetaHtml.ts`, `shared/test/roleMatrix.ts`
+- **Рядом с кодом** `deploy/cloudflare-telegram-proxy.js` (прокси Bot API), `e2e/` (Playwright), `scripts/generate-qr.mjs`, правила в `AGENTS.md`
 - UI: только `useAuth().capabilities`, не сырые проверки Telegram
 - Роли: источник `shared/roleLattice.ts`; адаптеры `roleHelpers.ts` / `rolePermissions.ts`; `roleMatrix` гоняет оба
 
