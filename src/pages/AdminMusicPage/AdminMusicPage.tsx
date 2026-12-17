@@ -1,6 +1,6 @@
 /**
  * @file Библиотека музыки супер-админа: треки, альбомы и плейлисты отдельными списками.
- * Сверху сводка прослушиваний за 7 дней со значком ноты, в строках — счётчики.
+ * Сверху сводка прослушиваний и скачиваний за 7 дней со значком ноты, в строках — счётчики.
  * Сервер пускает только super_admin.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -43,7 +43,13 @@ import { Bone } from '@/components/Skeleton/Bone.tsx';
 import { LibrarySkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { useAuth } from '@/hooks/useAuth.ts';
-import type { IMusicCollection, IMusicItemStats, IMusicStats, IMusicTrack } from '@/types/music.types.ts';
+import type {
+    IMusicCollection,
+    IMusicItemStats,
+    IMusicStats,
+    IMusicTrack,
+    IMusicTrackStats,
+} from '@/types/music.types.ts';
 import css from './AdminMusicPage.module.css';
 
 type LibraryTab = 'tracks' | 'albums' | 'playlists';
@@ -126,17 +132,41 @@ const playsLabel = (count: number): string => {
 };
 
 /**
+ * «1 скачивание», «2 скачивания», «5 скачиваний».
+ * @param count Число
+ * @returns Подпись
+ */
+const downloadsLabel = (count: number): string => {
+    const mod10 = count % 10;
+    const mod100 = count % 100;
+    if (mod10 === 1 && mod100 !== 11) {
+        return `${count} скачивание`;
+    }
+    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+        return `${count} скачивания`;
+    }
+    return `${count} скачиваний`;
+};
+
+/**
  * Две строки счётчика: окно 7 дней и всё время. Фраза не рвётся посередине числа.
- * @param props.stats Счётчики или пусто, тогда нули
+ * Скачивания есть только у записи. У альбома и плейлиста их нет.
+ * @param props.stats Прослушивания или пусто, тогда нули
+ * @param props.downloads Скачивания записи. Нет поля — строка только про прослушивания
  * @returns Абзац
  */
-const ListenCaption: React.FC<{ stats?: IMusicItemStats }> = ({ stats }) => {
+const ListenCaption: React.FC<{
+    stats?: IMusicItemStats;
+    downloads?: Pick<IMusicTrackStats, 'downloads7d' | 'downloadsAll'>;
+}> = ({ stats, downloads }) => {
     const item = stats ?? ZERO_STATS;
+    const weekDownloads = downloads ? `${downloads.downloads7d} скач., ` : '';
+    const allDownloads = downloads ? `${downloads.downloadsAll} скач., ` : '';
     return (
         <p className={css.listen}>
-            {`7 дней: ${item.plays7d} прослуш., ${item.completes7d} до конца. `}
+            {`7 дней: ${item.plays7d} прослуш., ${weekDownloads}${item.completes7d} до конца. `}
             <br />
-            {`Всего: ${item.playsAll} прослуш., ${item.completesAll} до конца`}
+            {`Всего: ${item.playsAll} прослуш., ${allDownloads}${item.completesAll} до конца`}
         </p>
     );
 };
@@ -470,6 +500,7 @@ export const AdminMusicPage: React.FC = () => {
                         </h2>
                         <p className={css.summaryMetrics}>
                             <span>{playsLabel(stats.summary.plays)}</span>
+                            <span>{downloadsLabel(stats.summary.downloads)}</span>
                             <span>{`до конца ${stats.summary.completes}`}</span>
                             <span>{`поделились ${stats.summary.shares}`}</span>
                         </p>
@@ -538,7 +569,15 @@ export const AdminMusicPage: React.FC = () => {
                                             {meta ? <span className={css.rowMetaText}>{meta}</span> : null}
                                             <StatusMark published={published} />
                                         </p>
-                                        {stats ? <ListenCaption stats={stats.tracks[track.id]} /> : null}
+                                        {stats ? (
+                                            <ListenCaption
+                                                stats={stats.tracks[track.id]}
+                                                downloads={stats.tracks[track.id] ?? {
+                                                    downloads7d: 0,
+                                                    downloadsAll: 0,
+                                                }}
+                                            />
+                                        ) : null}
                                     </div>
                                     <div className={css.rowActions}>
                                         <button

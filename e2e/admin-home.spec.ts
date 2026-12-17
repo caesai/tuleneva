@@ -51,6 +51,7 @@ const emptyMusicStats = {
     days: 7,
     summary: {
         plays: 0,
+        downloads: 0,
         completes: 0,
         shares: 0,
         topSources: [],

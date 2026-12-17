@@ -1,11 +1,13 @@
 /**
- * @file Скачивание MP3: заголовки, ID3v2 и прежний поток /audio.
+ * @file Скачивание MP3: заголовки, ID3v2, прежний поток /audio и событие download.
  */
-import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
+import { describe, it, beforeAll, afterAll, beforeEach, expect, vi } from 'vitest';
 import request from 'supertest';
+import { MusicStatsResponseSchema } from '../../../shared/contracts/music';
 import { readId3v2, stripLegacyId3 } from '../../music/id3';
 import { readApicFrame, readStoredId3v23, readUtf16Frame } from '../helpers/id3Layout';
 import MusicEvent from '../../models/MusicEvent';
+import { audioObjectKey } from '../../storage/objectKey';
 import { MemoryObjectStorage } from '../../storage/memoryStorage';
 import {
     connectTestDb,
@@ -131,6 +133,7 @@ describe('music download', () => {
         expect(created.status).toBe(201);
         const id = created.body.track.id as string;
         expect((await request(app).get(`/api/music/tracks/${id}/download`)).status).toBe(404);
+        expect(await MusicEvent.countDocuments()).toBe(0);
 
         await publish(superAdmin, id);
         const storedCover = await request(app).get(`/api/music/tracks/${id}/cover`);
@@ -164,7 +167,7 @@ describe('music download', () => {
         }, storedCover.body);
         expect(parsed?.audio.equals(mpeg)).toBe(true);
         expect(parsed?.audio.equals(stripLegacyId3(source))).toBe(true);
-        expect(await MusicEvent.countDocuments()).toBe(0);
+        expect(await MusicEvent.countDocuments({ type: 'download', trackId: id })).toBe(1);
 
         const streamed = await request(app).get(`/api/music/tracks/${id}/audio`);
         expect(streamed.status).toBe(200);
@@ -172,6 +175,7 @@ describe('music download', () => {
         expect(streamed.body.equals(downloaded.body)).toBe(false);
         expect(streamed.body.includes(Buffer.from('Старое', 'utf16le'))).toBe(true);
         expect(parsed?.texts.TIT2).not.toBe('Старое');
+        expect(await MusicEvent.countDocuments({ type: 'download', trackId: id })).toBe(1);
     });
 
     it('после правки названия и обложки отдаёт новые теги, а поток — прежний MP3', async () => {
@@ -211,7 +215,7 @@ describe('music download', () => {
 
         const streamed = await request(app).get(`/api/music/tracks/${id}/audio`);
         expect(streamed.body.equals(source)).toBe(true);
-        expect(await MusicEvent.countDocuments()).toBe(0);
+        expect(await MusicEvent.countDocuments({ type: 'download', trackId: id })).toBe(1);
     });
 
     it('без обложки всё равно отдаёт название и исполнителя', async () => {
@@ -359,8 +363,122 @@ describe('music download', () => {
         expect(owner?.cover?.bytes.equals(secretCover)).toBe(true);
 
         const bare = createTestApp();
+        const before = await MusicEvent.countDocuments({ type: 'download', trackId: id });
+        expect(before).toBe(2);
         const unavailable = await request(bare).get(`/api/music/tracks/${id}/download`);
         expect(unavailable.status).toBe(503);
+        expect(await MusicEvent.countDocuments({ type: 'download', trackId: id })).toBe(before);
+    });
+
+    it('пишет скачивание опубликованной записи и не считает черновик, 404 и сбой', async () => {
+        const superAdmin = await seedUser({ role: 'super_admin' });
+        const member = await seedUser({ role: 'user', first_name: 'Anya' });
+        const night = await upload(superAdmin, { title: 'Ночь', credits: 'Анна' }, mpeg);
+        const dawn = await upload(superAdmin, { title: 'Рассвет', credits: 'Анна' }, mpeg);
+        const draft = await upload(superAdmin, { title: 'Черновик', credits: 'Анна' }, mpeg);
+        const broken = await upload(superAdmin, { title: 'Пусто', credits: 'Анна' }, mpeg);
+        const nightId = night.body.track.id as string;
+        const dawnId = dawn.body.track.id as string;
+        const draftId = draft.body.track.id as string;
+        const brokenId = broken.body.track.id as string;
+        await publish(superAdmin, nightId);
+        await publish(superAdmin, dawnId);
+        await publish(superAdmin, brokenId);
+        await storage.delete(audioObjectKey(brokenId));
+
+        expect((await request(app).get('/api/music/tracks/aaaaaaaaaaaaaaaaaaaaaaaa/download')).status).toBe(404);
+        expect((await request(app).get(`/api/music/tracks/${brokenId}/download`)).status).toBe(404);
+        expect((await request(app).get(`/api/music/tracks/${draftId}/download`)).status).toBe(404);
+        const draftFile = await request(app)
+            .get(`/api/music/tracks/${draftId}/download`)
+            .set(authHeader(superAdmin));
+        expect(draftFile.status).toBe(200);
         expect(await MusicEvent.countDocuments()).toBe(0);
+
+        const anon = await request(app).get(`/api/music/tracks/${nightId}/download`);
+        const signed = await request(app)
+            .get(`/api/music/tracks/${nightId}/download`)
+            .set(authHeader(member));
+        const other = await request(app).get(`/api/music/tracks/${dawnId}/download`);
+        expect(anon.status).toBe(200);
+        expect(signed.status).toBe(200);
+        expect(other.status).toBe(200);
+
+        const docs = await MusicEvent.find({ type: 'download' }).sort({ createdAt: 1 }).lean();
+        expect(docs).toHaveLength(3);
+        expect(docs.filter((doc) => doc.trackId === nightId)).toHaveLength(2);
+        expect(docs.filter((doc) => doc.trackId === dawnId)).toHaveLength(1);
+        const signedDoc = docs.find((doc) => doc.userId != null);
+        expect(signedDoc?.trackId).toBe(nightId);
+        expect(signedDoc?.userId?.toString()).toBe(String(member._id));
+        expect(docs.filter((doc) => doc.userId == null)).toHaveLength(2);
+        expect(new Set(docs.map((doc) => doc.sessionId)).size).toBe(3);
+        for (const doc of docs) {
+            expect(doc.albumId).toBeNull();
+            expect(doc.playlistId).toBeNull();
+            expect(doc.source).toBeNull();
+            expect(doc.sessionId).toMatch(
+                /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+            );
+            expect(doc).not.toHaveProperty('ip');
+            expect(JSON.stringify(doc)).not.toMatch(/127\.0\.0\.1|::ffff/);
+        }
+
+        const oldAt = new Date(Date.now() - 10 * 24 * 60 * 60 * 1000);
+        await MusicEvent.collection.insertOne({
+            type: 'download',
+            trackId: nightId,
+            albumId: null,
+            playlistId: null,
+            source: null,
+            sessionId: '55555555-5555-4555-8555-555555555555',
+            userId: null,
+            createdAt: oldAt,
+            updatedAt: oldAt,
+        });
+
+        const stats = await request(app)
+            .get('/api/music/admin/stats')
+            .set(authHeader(superAdmin));
+        expect(stats.status).toBe(200);
+        const body = MusicStatsResponseSchema.parse(stats.body);
+        expect(body.summary.downloads).toBe(3);
+        expect(body.summary.plays).toBe(0);
+        expect(body.summary.completes).toBe(0);
+        expect(body.summary.shares).toBe(0);
+        expect(body.tracks[nightId]).toEqual({
+            plays7d: 0,
+            playsAll: 0,
+            completes7d: 0,
+            completesAll: 0,
+            downloads7d: 2,
+            downloadsAll: 3,
+        });
+        expect(body.tracks[dawnId]).toEqual({
+            plays7d: 0,
+            playsAll: 0,
+            completes7d: 0,
+            completesAll: 0,
+            downloads7d: 1,
+            downloadsAll: 1,
+        });
+        expect(body.tracks[draftId]).toBeUndefined();
+        expect(body.tracks[brokenId]).toBeUndefined();
+        expect(body.albums).toEqual({});
+        expect(body.playlists).toEqual({});
+        expect(JSON.stringify(body)).not.toContain(docs[0]?.sessionId);
+
+        const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const failed = vi.spyOn(MusicEvent, 'create').mockRejectedValueOnce(new Error('mongo down'));
+        try {
+            const still = await request(app).get(`/api/music/tracks/${dawnId}/download`);
+            expect(still.status).toBe(200);
+            expect(still.headers['content-type']).toMatch(/audio\/mpeg/);
+            expect(await MusicEvent.countDocuments({ type: 'download', trackId: dawnId })).toBe(1);
+            expect(errorLog).toHaveBeenCalled();
+        } finally {
+            failed.mockRestore();
+            errorLog.mockRestore();
+        }
     });
 });

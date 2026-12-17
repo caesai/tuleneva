@@ -1,7 +1,9 @@
 /**
  * @file Приём анонимных событий /music и сводка для супер-админа.
  * Лимит частоты помнит IP только в памяти процесса. В коллекцию адрес не попадает.
+ * Скачивание пишет сервер сам, когда опубликованный MP3 уже собран.
  */
+import { randomUUID } from 'node:crypto';
 import type { Request, RequestHandler, Response } from 'express';
 import mongoose from 'mongoose';
 import {
@@ -22,12 +24,18 @@ import MusicTrack from '../models/MusicTrack';
 
 const STATS_WINDOW_MS = MUSIC_STATS_DAYS * 24 * 60 * 60 * 1000;
 
-/** Счётчики одной цели. */
+/** Счётчики прослушивания одной цели. */
 interface ItemStats {
     plays7d: number;
     playsAll: number;
     completes7d: number;
     completesAll: number;
+}
+
+/** Счётчики записи: прослушивания и скачивания за то же окно. */
+interface TrackStats extends ItemStats {
+    downloads7d: number;
+    downloadsAll: number;
 }
 
 /** Строка агрегации по id записи или подборки. */
@@ -37,6 +45,8 @@ interface CountRow {
     playsAll: number;
     completes7d: number;
     completesAll: number;
+    downloads7d?: number;
+    downloadsAll?: number;
 }
 
 /**
@@ -204,9 +214,47 @@ export const postMusicEvent = async (req: Request, res: Response): Promise<void>
 };
 
 /**
- * Складывает агрегацию в карту id → счётчики.
+ * Пишет скачивание опубликованной записи.
+ * Ошибка базы не должна срывать уже собранный файл: вызывающий код всё равно отдаёт MP3.
+ * Повтор не схлопывается. Сессия случайная: у ссылки нет id браузера, адрес в документ не пишется.
+ * @param trackId Опубликованная запись
+ * @param userId Участник, если в запросе был живой JWT, иначе null
+ */
+export const recordTrackDownload = async (
+    trackId: string,
+    userId?: mongoose.Types.ObjectId | null,
+): Promise<void> => {
+    try {
+        await MusicEvent.create({
+            type: 'download',
+            trackId,
+            albumId: null,
+            playlistId: null,
+            source: null,
+            sessionId: randomUUID(),
+            userId: userId ?? null,
+        });
+    } catch (err) {
+        console.error('Music download event failed:', err);
+    }
+};
+
+/**
+ * Прослушивания из строки агрегации.
+ * @param row Строка Mongo
+ * @returns Счётчики без скачиваний
+ */
+const playStats = (row: CountRow): ItemStats => ({
+    plays7d: row.plays7d,
+    playsAll: row.playsAll,
+    completes7d: row.completes7d,
+    completesAll: row.completesAll,
+});
+
+/**
+ * Складывает агрегацию в карту id → счётчики прослушивания.
  * @param rows Строки Mongo
- * @returns Карта для ответа
+ * @returns Карта для альбомов и плейлистов
  */
 const toStatsMap = (rows: CountRow[]): Record<string, ItemStats> => {
     const map: Record<string, ItemStats> = {};
@@ -214,11 +262,26 @@ const toStatsMap = (rows: CountRow[]): Record<string, ItemStats> => {
         if (!row._id) {
             continue;
         }
+        map[String(row._id)] = playStats(row);
+    }
+    return map;
+};
+
+/**
+ * Складывает агрегацию записи: прослушивания и скачивания.
+ * @param rows Строки Mongo
+ * @returns Карта для записей
+ */
+const toTrackStatsMap = (rows: CountRow[]): Record<string, TrackStats> => {
+    const map: Record<string, TrackStats> = {};
+    for (const row of rows) {
+        if (!row._id) {
+            continue;
+        }
         map[String(row._id)] = {
-            plays7d: row.plays7d,
-            playsAll: row.playsAll,
-            completes7d: row.completes7d,
-            completesAll: row.completesAll,
+            ...playStats(row),
+            downloads7d: row.downloads7d ?? 0,
+            downloadsAll: row.downloadsAll ?? 0,
         };
     }
     return map;
@@ -226,15 +289,25 @@ const toStatsMap = (rows: CountRow[]): Record<string, ItemStats> => {
 
 /**
  * Считает прослушивания и дослушивания по одному полю id.
+ * Для записи добавляет скачивания за то же окно и за всё время.
+ * Скачивание не несёт albumId и playlistId, поэтому в подборки не входит.
  * @param field trackId, albumId или playlistId
- * @param since Начало окна «7 дней» для plays7d и completes7d
+ * @param since Начало окна «7 дней» для полей `*7d`
+ * @param withDownloads Считать `download` вместе с прослушиваниями
  * @returns Строки агрегации
  */
-const countByField = (field: 'trackId' | 'albumId' | 'playlistId', since: Date) => (
-    MusicEvent.aggregate<CountRow>([
+const countByField = (
+    field: 'trackId' | 'albumId' | 'playlistId',
+    since: Date,
+    withDownloads = false,
+) => {
+    const types: MusicEventType[] = withDownloads
+        ? ['play_start', 'play_complete', 'download']
+        : ['play_start', 'play_complete'];
+    return MusicEvent.aggregate<CountRow>([
         {
             $match: {
-                type: { $in: ['play_start', 'play_complete'] },
+                type: { $in: types },
                 [field]: { $nin: [null, ''] },
             },
         },
@@ -263,13 +336,26 @@ const countByField = (field: 'trackId' | 'albumId' | 'playlistId', since: Date) 
                         }, 1, 0],
                     },
                 },
+                downloadsAll: { $sum: { $cond: [{ $eq: ['$type', 'download'] }, 1, 0] } },
+                downloads7d: {
+                    $sum: {
+                        $cond: [{
+                            $and: [
+                                { $eq: ['$type', 'download'] },
+                                { $gte: ['$createdAt', since] },
+                            ],
+                        }, 1, 0],
+                    },
+                },
             },
         },
-    ])
-);
+    ]);
+};
 
 /**
  * Сводка за 7 дней и счётчики по библиотеке.
+ * Скачивания в `summary.downloads` — то же окно, что у прослушиваний.
+ * По записи есть ещё `downloadsAll`. Подборки скачивания не несут.
  * @route GET /api/music/admin/stats
  * @access super_admin
  * @param _req Не используется: роль уже проверена
@@ -301,7 +387,7 @@ export const getMusicStats = async (_req: Request, res: Response): Promise<void>
                 { $sort: { plays: -1, _id: 1 } },
                 { $limit: MUSIC_STATS_TOP },
             ]),
-            countByField('trackId', since),
+            countByField('trackId', since, true),
             countByField('albumId', since),
             countByField('playlistId', since),
         ]);
@@ -317,6 +403,7 @@ export const getMusicStats = async (_req: Request, res: Response): Promise<void>
                 plays: countOf('play_start'),
                 completes: countOf('play_complete'),
                 shares: countOf('share'),
+                downloads: countOf('download'),
                 topSources: sourceRows.map((row) => ({
                     source: row._id ?? '',
                     count: row.count,
@@ -327,7 +414,7 @@ export const getMusicStats = async (_req: Request, res: Response): Promise<void>
                     plays: row.plays,
                 })),
             },
-            tracks: toStatsMap(byTrack),
+            tracks: toTrackStatsMap(byTrack),
             albums: toStatsMap(byAlbum),
             playlists: toStatsMap(byPlaylist),
         };

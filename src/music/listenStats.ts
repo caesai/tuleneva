@@ -7,7 +7,7 @@ import { YANDEX_METRIKA_COUNTER_ID } from '@/config/metrika.ts';
 import {
     MUSIC_EVENT_DEDUPE_MS,
     MUSIC_SHARE_SOURCE,
-    type MusicEventType,
+    type MusicClientEventType,
     sanitizeMusicSource,
 } from '../../shared/musicListen.ts';
 
@@ -147,7 +147,7 @@ export const withShareSource = (url: string): string => {
  * @param target Цели
  * @returns Ключ окна
  */
-const dedupeKey = (type: MusicEventType, target: ListenTarget): string => {
+const dedupeKey = (type: MusicClientEventType, target: ListenTarget): string => {
     if (type === 'share') {
         return `share:${target.trackId ?? ''}:${target.albumId ?? ''}:${target.playlistId ?? ''}`;
     }
@@ -195,7 +195,7 @@ const claimSend = (key: string): boolean => {
  * @param goal Идентификатор цели, он же тип события
  * @param params trackId и source — те же, что ушли на сервер
  */
-const reachGoal = (goal: MusicEventType, params: { trackId: string; source: string }): void => {
+const reachGoal = (goal: MusicClientEventType, params: { trackId: string; source: string }): void => {
     const ym = (window as Window & MetrikaWindow).ym;
     if (typeof ym !== 'function') {
         return;
@@ -245,7 +245,7 @@ const postEvent = (body: Record<string, unknown>, beacon: boolean): void => {
  * @param options beacon — для pagehide, когда fetch могут оборвать
  */
 export const recordMusicEvent = (
-    type: MusicEventType,
+    type: MusicClientEventType,
     target: ListenTarget,
     options?: { beacon?: boolean },
 ): void => {
