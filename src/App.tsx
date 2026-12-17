@@ -1,6 +1,7 @@
 /**
  * @file Маршруты приложения. Ленивые страницы при битом чанке обновляются один раз.
  * /admin — плитки разделов. Список людей на /admin/users.
+ * /admin/messages — письма с главной, только super_admin.
  * Сводка броней живёт отдельно от журнала аренды.
  * Статистика музыки — /admin/stats, графики не входят в первый чанк /music и /app.
  */
@@ -65,6 +66,10 @@ const AdminRentPage = lazyWithRetry(() =>
 
 const AdminBookingsPage = lazyWithRetry(() =>
     import('@/pages/AdminBookingsPage/AdminBookingsPage.tsx').then((m) => ({ default: m.AdminBookingsPage })),
+);
+
+const AdminMessagesPage = lazyWithRetry(() =>
+    import('@/pages/AdminMessagesPage/AdminMessagesPage.tsx').then((m) => ({ default: m.AdminMessagesPage })),
 );
 
 const RentPage = lazyWithRetry(() =>
@@ -341,6 +346,14 @@ const App: React.FC = () => {
                                     element={
                                         <AdminRoute>
                                             <AdminBookingsPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/messages"
+                                    element={
+                                        <AdminRoute superAdminOnly>
+                                            <AdminMessagesPage />
                                         </AdminRoute>
                                     }
                                 />

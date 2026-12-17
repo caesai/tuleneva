@@ -20,6 +20,7 @@ import {
     sendTelegramMessage,
     DEFAULT_TIMEOUT_MS,
 } from './notifications/telegramNotify';
+import { createNotifyOwner } from './contact/notifyOwner';
 import {
     createBot,
     startBotTransport,
@@ -74,6 +75,24 @@ const STUDIO_CHAT_ID = (() => {
 })();
 if (STUDIO_CHAT_ID) {
     console.log('Studio chat id(s):', STUDIO_CHAT_ID);
+}
+/**
+ * Личка для писем с главной. Пусто — только telegram_id пользователей super_admin.
+ * STUDIO_CHAT_ID сюда не подставляется: общий чат эти письма не получает.
+ */
+const CONTACT_CHAT_ID = (() => {
+    const raw = process.env.CONTACT_CHAT_ID;
+    if (raw == null || String(raw).trim() === '') {
+        return null;
+    }
+    const cleaned = String(raw).trim().replace(/^['"]|['"]$/g, '');
+    if (/^-?\d+$/.test(cleaned)) {
+        return Number(cleaned);
+    }
+    return cleaned;
+})();
+if (CONTACT_CHAT_ID != null) {
+    console.log('Contact chat id:', CONTACT_CHAT_ID);
 }
 /**
  * Куда Telegram шлёт апдейты.
@@ -176,6 +195,18 @@ const notifyAdmins = createNotifyAdmins({
 const notifyUser = (chatId: string | number, text: string, extra?: object): Promise<unknown> =>
     sendTelegramMessage(bot, chatId, text, extra, TELEGRAM_NOTIFY_TIMEOUT_MS);
 
+/**
+ * Пинг о письме с главной. true, если Telegram принял хотя бы одну отправку.
+ * @param text Текст без разметки
+ * @returns Доставлено ли
+ */
+const notifyOwner = createNotifyOwner({
+    bot,
+    User,
+    timeoutMs: TELEGRAM_NOTIFY_TIMEOUT_MS,
+    chatId: CONTACT_CHAT_ID,
+});
+
 const stealthMode = isStealthMode();
 const { publish, attach } = createBroadcast(stealthMode ? {
     authorize: (raw) => authorizeListedSocket(raw, {
@@ -198,6 +229,7 @@ const app = createApp({
     webAppBaseUrl: WEB_APP_BASE_URL,
     notifyAdmins,
     notifyUser,
+    notifyOwner,
     broadcastUpdate: publish,
     telegramBot: TELEGRAM_WEBHOOK_SECRET ? bot : null,
     telegramWebhookSecret: TELEGRAM_WEBHOOK_SECRET,

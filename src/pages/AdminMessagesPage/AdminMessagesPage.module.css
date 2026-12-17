@@ -1,0 +1,67 @@
+/**
+ * @file Ящик писем. Те же поля, что у плиток админки: #111, #767676, рамка #e6e6e6.
+ */
+.page {
+    background: #fff;
+    color: #111;
+    min-height: 100vh;
+}
+
+.shell {
+    width: min(720px, 100%);
+    margin: 0 auto;
+    padding: 20px 16px 48px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.item {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 16px;
+    background: #fff;
+    min-width: 0;
+}
+
+.unread {
+    align-self: flex-start;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #111;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 650;
+    line-height: 1.4;
+}
+
+.text {
+    margin: 0;
+    font-size: 16px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.contact,
+.time {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.3;
+    color: #767676;
+    overflow-wrap: anywhere;
+}

@@ -67,6 +67,10 @@ describe('route rate limits', () => {
         await expectLimited('delete', '/api/cancel', 'cancel');
     });
 
+    it('limits public contact messages', async () => {
+        await expectLimited('post', '/api/contact', 'contact');
+    });
+
     it('limits closing and reopening a studio day separately', async () => {
         await expectLimited('post', '/api/closed-days', 'closedDay');
         await expectLimited('delete', '/api/closed-days', 'closedDay');

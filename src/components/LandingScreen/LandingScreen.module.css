@@ -80,9 +80,15 @@
     place-items: center;
     width: 48px;
     height: 48px;
+    margin: 0;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font: inherit;
     color: #111;
     text-decoration: none;
     pointer-events: auto;
+    cursor: pointer;
     border-radius: 50%;
     transform: rotate(var(--angle)) translateY(calc(-1 * var(--orbit-radius))) rotate(calc(-1 * var(--angle)));
 }

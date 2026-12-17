@@ -34,7 +34,8 @@
     "shared/pageMetaHtml.ts",
     "shared/musicListen.ts",
     "shared/musicSlug.ts",
-    "shared/coverPage.ts"
+    "shared/coverPage.ts",
+    "shared/contactMessage.ts"
   ],
   "exclude": [
     "src/**/*.test.ts",
