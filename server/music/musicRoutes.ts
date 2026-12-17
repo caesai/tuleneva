@@ -1,14 +1,14 @@
 /**
  * @file Публичный каталог, анонимные события прослушивания и публикация.
- * Пишет каталог только super_admin. События принимает любой гость.
+ * Пишет каталог admin и super_admin. События принимает любой гость.
  * Скачивание собирает ID3 при отдаче. Опубликованный файл пишет событие download, не play.
  */
 import express, { type Request, type RequestHandler, type Response } from 'express';
 import mongoose from 'mongoose';
 import MusicTrack, { type MusicTrackDocument } from '../models/MusicTrack';
 import { createPresetRateLimiter } from '../auth/rateLimit';
-import { isSuperAdmin } from '../auth/roleHelpers';
-import { requireSuperAdmin } from '../auth/requireSuperAdmin';
+import { isAdminLike } from '../auth/roleHelpers';
+import { requireAdmin } from '../auth/requireAdmin';
 import { getMusicStats, parsePlainMusicEvent, postMusicEvent } from './musicEvents';
 import type { ObjectStorage } from '../storage/objectStorage';
 import { audioObjectKey, coverObjectKey, versionedAudioObjectKey } from '../storage/objectKey';
@@ -50,7 +50,7 @@ interface MusicRouterOptions {
     authenticateToken: RequestHandler;
     /** Пользователь есть в базе. */
     verifyUserExists: RequestHandler;
-    /** JWT по желанию: черновик видит только super_admin. */
+    /** JWT по желанию: черновик видит admin и super_admin. */
     optionalAuthenticate: RequestHandler;
     /** null, пока бакет не настроен. */
     objectStorage: ObjectStorage | null;
@@ -69,7 +69,7 @@ const routeParam = (value: string | string[] | undefined): string => {
 };
 
 /**
- * Черновик скрыт от всех, кроме super_admin. Чужим — 404, не 403.
+ * Черновик скрыт от всех, кроме admin и super_admin. Чужим — 404, не 403.
  * @param track Документ или null
  * @param role Роль зрителя
  * @returns Документ, который можно показать
@@ -81,7 +81,7 @@ const visibleTrack = (
     if (!track) {
         return null;
     }
-    if (track.status !== 'published' && !isSuperAdmin(role)) {
+    if (track.status !== 'published' && !isAdminLike(role)) {
         return null;
     }
     return track;
@@ -99,7 +99,7 @@ export const createMusicRouter = ({
     objectStorage,
 }: MusicRouterOptions) => {
     const router = express.Router();
-    const superAdmin = [authenticateToken, verifyUserExists, requireSuperAdmin];
+    const admin = [authenticateToken, verifyUserExists, requireAdmin];
     /**
      * Частота по IP в памяти процесса. Адрес в music_events не пишется.
      * Новый роутер — новый счётчик, чтобы тесты не делили лимит.
@@ -123,9 +123,9 @@ export const createMusicRouter = ({
     /**
      * @route GET /api/music/admin/stats
      * @description Сводка за период: 7d, 30d, месяц Москвы или всё время.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.get('/admin/stats', ...superAdmin, getMusicStats);
+    router.get('/admin/stats', ...admin, getMusicStats);
 
     /**
      * Хранилище не настроено.
@@ -159,9 +159,9 @@ export const createMusicRouter = ({
     /**
      * @route GET /api/music/admin/tracks
      * @description Все записи, включая черновики.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.get('/admin/tracks', ...superAdmin, async (_req, res) => {
+    router.get('/admin/tracks', ...admin, async (_req, res) => {
         const tracks = await MusicTrack.find().sort({ updatedAt: -1 });
         const albums = await loadAlbumIndex();
         res.json({
@@ -172,9 +172,9 @@ export const createMusicRouter = ({
     /**
      * @route POST /api/music/tracks
      * @description Черновик: MP3, название, авторы, необязательные описание и обложка.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/tracks', ...superAdmin, async (req, res) => {
+    router.post('/tracks', ...admin, async (req, res) => {
         if (rejectIfNoStorage(res) || !objectStorage) {
             return;
         }
@@ -271,7 +271,7 @@ export const createMusicRouter = ({
 
     /**
      * @route GET /api/music/tracks/:id
-     * @description Опубликованная запись или черновик для super_admin.
+     * @description Опубликованная запись или черновик для admin и super_admin.
      * Параметр — ObjectId или публичный slug.
      */
     router.get('/tracks/:id', optionalAuthenticate, async (req, res) => {
@@ -286,7 +286,7 @@ export const createMusicRouter = ({
         }
         const albums = await loadAlbumIndex();
         const album = albums.get(String(track._id)) ?? null;
-        const body = track.status === 'published' || !isSuperAdmin(req.dbUser?.role)
+        const body = track.status === 'published' || !isAdminLike(req.dbUser?.role)
             ? toPublicTrack(track, publicAlbumId(albums, String(track._id)))
             : toManageTrack(track, album);
         res.json({ track: body });
@@ -297,9 +297,9 @@ export const createMusicRouter = ({
      * @description Правка текста и, по желанию, замена MP3 или обложки.
      * Новые байты пишутся в новый ключ. Предыдущий объект удаляется только после save,
      * чтобы прежний `?v=` не начал отдавать чужие байты, если база не сохранилась.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.patch('/tracks/:id', ...superAdmin, async (req, res) => {
+    router.patch('/tracks/:id', ...admin, async (req, res) => {
         if (rejectIfNoStorage(res) || !objectStorage) {
             return;
         }
@@ -432,9 +432,9 @@ export const createMusicRouter = ({
     /**
      * @route POST /api/music/tracks/:id/publish
      * @description Явная публикация черновика.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/tracks/:id/publish', ...superAdmin, async (req, res) => {
+    router.post('/tracks/:id/publish', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Запись не найдена.' });
             return;
@@ -458,9 +458,9 @@ export const createMusicRouter = ({
     /**
      * @route POST /api/music/tracks/:id/unpublish
      * @description Снова черновик. Ссылка для гостей перестаёт открываться.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/tracks/:id/unpublish', ...superAdmin, async (req, res) => {
+    router.post('/tracks/:id/unpublish', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Запись не найдена.' });
             return;
@@ -481,9 +481,9 @@ export const createMusicRouter = ({
     /**
      * @route DELETE /api/music/tracks/:id
      * @description Удаляет метаданные и объекты.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.delete('/tracks/:id', ...superAdmin, async (req, res) => {
+    router.delete('/tracks/:id', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Запись не найдена.' });
             return;
@@ -573,13 +573,13 @@ export const createMusicRouter = ({
 
     /**
      * @route GET /api/music/tracks/:id/audio
-     * @description MP3 с поддержкой Range. Черновик — только super_admin.
+     * @description MP3 с поддержкой Range. Черновик — admin и super_admin.
      */
     router.get('/tracks/:id/audio', optionalAuthenticate, sendMedia('audio'));
 
     /**
      * @route GET /api/music/tracks/:id/download
-     * @description MP3 вложением с ID3v2 по текущим полям. Черновик — только super_admin.
+     * @description MP3 вложением с ID3v2 по текущим полям. Черновик — admin и super_admin.
      * Поток `/audio` не меняется. Успешная отдача опубликованной записи пишет download.
      * Ответ не кэшируется.
      */
@@ -589,14 +589,14 @@ export const createMusicRouter = ({
 
     /**
      * @route GET /api/music/tracks/:id/cover
-     * @description Обложка. Черновик — только super_admin.
+     * @description Обложка. Черновик — admin и super_admin.
      */
     router.get('/tracks/:id/cover', optionalAuthenticate, sendMedia('cover'));
 
     /**
      * @route GET /api/music/tracks/:id/thumb
      * @description Квадрат для списка. Собирается из сохранённой обложки, в том числе старой полной.
-     * Черновик — только super_admin. `?v=` кэшируется так же, как у обложки.
+     * Черновик — admin и super_admin. `?v=` кэшируется так же, как у обложки.
      */
     router.get('/tracks/:id/thumb', optionalAuthenticate, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
@@ -638,7 +638,7 @@ export const createMusicRouter = ({
     /**
      * @route GET /api/music/tracks/:id/display
      * @description WebP для плеера, когда у записи свой кадр. `w` — 960 или 1200, без `w` — 960.
-     * Черновик — только super_admin.
+     * Черновик — admin и super_admin.
      */
     router.get('/tracks/:id/display', optionalAuthenticate, async (req, res) => {
         const width = parseCoverPageWidth(req.query.w);
@@ -722,7 +722,7 @@ export const createMusicRouter = ({
     });
 
     registerCollectionRoutes(router, {
-        superAdmin,
+        admin,
         optionalAuthenticate,
         objectStorage,
         rejectIfNoStorage,

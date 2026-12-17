@@ -1,5 +1,5 @@
 /**
- * @file Публичные события /music: проверка тела, дедупликация, стелс и сводка только супер-админу.
+ * @file Публичные события /music: проверка тела, дедупликация, стелс и сводка для admin и super_admin.
  */
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
@@ -247,9 +247,10 @@ describe('music events', () => {
         expect(limited.body.message).toMatch(/Слишком много/);
     });
 
-    it('отдаёт сводку только супер-админу и не светит сессии', async () => {
+    it('отдаёт сводку админу и супер-админу и не светит сессии', async () => {
         const owner = await seedUser({ role: 'super_admin' });
         const admin = await seedUser({ role: 'admin' });
+        const guest = await seedUser({ role: 'guest' });
         const member = await seedUser({ role: 'user' });
         const night = await publishTrack(owner, 'Ночь');
         const dawn = await publishTrack(owner, 'Рассвет');
@@ -284,9 +285,10 @@ describe('music events', () => {
 
         expect((await request(app).get('/api/music/admin/stats')).status).toBe(401);
         expect((await request(app).get('/api/music/admin/stats').set(authHeader(member))).status).toBe(403);
-        expect((await request(app).get('/api/music/admin/stats').set(authHeader(admin))).status).toBe(403);
+        expect((await request(app).get('/api/music/admin/stats').set(authHeader(guest))).status).toBe(403);
+        expect((await request(app).get('/api/music/admin/stats').set(authHeader(owner))).status).toBe(200);
 
-        const stats = await request(app).get('/api/music/admin/stats').set(authHeader(owner));
+        const stats = await request(app).get('/api/music/admin/stats').set(authHeader(admin));
         expect(stats.status).toBe(200);
         expect(stats.headers['cache-control']).toBe('no-store');
         const body = MusicStatsResponseSchema.parse(stats.body);
@@ -326,7 +328,7 @@ describe('music events', () => {
         const all = await request(app)
             .get('/api/music/admin/stats')
             .query({ period: 'all' })
-            .set(authHeader(owner));
+            .set(authHeader(admin));
         const allBody = MusicStatsResponseSchema.parse(all.body);
         expect(allBody.period.kind).toBe('all');
         expect(allBody.period.from).toBeNull();

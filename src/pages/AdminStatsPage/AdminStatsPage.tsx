@@ -1,6 +1,6 @@
 /**
  * @file Статистика студии. Сейчас здесь музыка; брони остаются на /admin/bookings.
- * Страницу видит только супер-админ, как библиотеку музыки.
+ * Страницу видит admin и super_admin, как библиотеку музыки.
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
@@ -28,10 +28,10 @@ export const AdminStatsPage: React.FC = () => {
         );
     }
 
-    if (!capabilities.isSuperAdmin) {
+    if (!capabilities.isAdmin) {
         return (
             <main className={css.page}>
-                <p>Статистику видит только супер-админ.</p>
+                <p>Статистику видит только администратор.</p>
                 <Link to="/admin">К разделам</Link>
             </main>
         );

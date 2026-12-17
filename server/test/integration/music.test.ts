@@ -1,5 +1,5 @@
 /**
- * @file Гости видят только опубликованное. Пишет только super_admin.
+ * @file Гости видят только опубликованное. Пишут admin и super_admin.
  */
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
@@ -68,17 +68,16 @@ describe('music API', () => {
         .field('description', 'Тихий дубль')
         .attach('audio', mp3, 'night.mp3');
 
-    it('прячет черновик и отдаёт опубликованное с Range', async () => {
-        const superAdmin = await seedUser({ role: 'super_admin', first_name: 'Olga' });
+    it('прячет черновик от гостя и участника и отдаёт его админу', async () => {
         const admin = await seedUser({ role: 'admin', first_name: 'Ada' });
+        const guest = await seedUser({ role: 'guest', first_name: 'Gosha' });
         const member = await seedUser({ role: 'user', first_name: 'Anya' });
 
-        const denied = await upload(admin);
-        expect(denied.status).toBe(403);
+        expect((await upload(guest)).status).toBe(403);
         expect((await upload(member)).status).toBe(403);
         expect((await request(app).post('/api/music/tracks')).status).toBe(401);
 
-        const created = await upload(superAdmin);
+        const created = await upload(admin);
         expect(created.status).toBe(201);
         expect(created.body.track.status).toBe('draft');
         const id = created.body.track.id as string;
@@ -89,18 +88,31 @@ describe('music API', () => {
 
         expect((await request(app).get(`/api/music/tracks/${id}`)).status).toBe(404);
         expect((await request(app).get(`/api/music/tracks/${id}/audio`)).status).toBe(404);
-        expect((await request(app).get(`/api/music/tracks/${id}`).set(authHeader(admin))).status).toBe(404);
+        expect((await request(app).get(`/api/music/tracks/${id}`).set(authHeader(guest))).status).toBe(404);
+        expect((await request(app).get(`/api/music/tracks/${id}`).set(authHeader(member))).status).toBe(404);
+        expect((await request(app).get(`/api/music/tracks/${id}/audio`).set(authHeader(member))).status).toBe(404);
+        expect((await request(app).get('/api/music/admin/tracks').set(authHeader(member))).status).toBe(403);
+        expect((await request(app).get('/api/music/admin/tracks').set(authHeader(guest))).status).toBe(403);
+
+        const adminList = await request(app).get('/api/music/admin/tracks').set(authHeader(admin));
+        expect(adminList.status).toBe(200);
+        expect(adminList.body.tracks).toHaveLength(1);
+
+        const adminAudio = await request(app)
+            .get(`/api/music/tracks/${id}/audio`)
+            .set(authHeader(admin));
+        expect(adminAudio.status).toBe(200);
 
         const ownerView = await request(app)
             .get(`/api/music/tracks/${id}`)
-            .set(authHeader(superAdmin));
+            .set(authHeader(admin));
         expect(ownerView.status).toBe(200);
         expect(ownerView.body.track.status).toBe('draft');
         expect(ownerView.body.track.audioKey).toBeUndefined();
 
         const published = await request(app)
             .post(`/api/music/tracks/${id}/publish`)
-            .set(authHeader(superAdmin));
+            .set(authHeader(admin));
         expect(published.status).toBe(200);
 
         const list = await request(app).get('/api/music/tracks');
@@ -119,12 +131,15 @@ describe('music API', () => {
 
         const unpublished = await request(app)
             .post(`/api/music/tracks/${id}/unpublish`)
-            .set(authHeader(admin));
+            .set(authHeader(member));
         expect(unpublished.status).toBe(403);
+        expect((await request(app)
+            .post(`/api/music/tracks/${id}/unpublish`)
+            .set(authHeader(guest))).status).toBe(403);
 
         await request(app)
             .post(`/api/music/tracks/${id}/unpublish`)
-            .set(authHeader(superAdmin));
+            .set(authHeader(admin));
         expect((await request(app).get('/api/music/tracks')).body.tracks).toEqual([]);
     });
 

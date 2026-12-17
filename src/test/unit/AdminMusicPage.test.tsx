@@ -1,7 +1,7 @@
 /**
- * @file Публикация музыки спрятана от обычного админа.
+ * @file Публикация музыки открыта админу и закрыта от участника.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -16,15 +16,15 @@ import {
 import { prepareCoverFile } from '@/music/prepareCover.ts';
 
 const auth = vi.hoisted(() => ({
-    isSuperAdmin: false,
+    isAdmin: true,
     isLoading: false,
 }));
 
 vi.mock('@/hooks/useAuth.ts', () => ({
     useAuth: () => ({
         capabilities: {
-            isSuperAdmin: auth.isSuperAdmin,
-            isAdmin: true,
+            isSuperAdmin: false,
+            isAdmin: auth.isAdmin,
             isGuest: false,
             canManageBookings: true,
             canViewUserDetails: true,
@@ -61,20 +61,24 @@ vi.mock('@/api/music.api.ts', () => ({
 }));
 
 describe('AdminMusicPage', () => {
-    it('обычному админу не показывает форму', () => {
-        auth.isSuperAdmin = false;
+    beforeEach(() => {
+        auth.isAdmin = true;
+        auth.isLoading = false;
+    });
+
+    it('участнику не показывает форму', () => {
+        auth.isAdmin = false;
         render(
             <MemoryRouter>
                 <AdminMusicPage />
             </MemoryRouter>,
         );
-        expect(screen.getByText(/только супер-админ/)).toBeInTheDocument();
+        expect(screen.getByText(/только администратор/)).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
         expect(screen.queryByLabelText('Файл MP3')).not.toBeInTheDocument();
     });
 
-    it('супер-админ сохраняет черновик отдельной кнопкой, не публикацией', async () => {
-        auth.isSuperAdmin = true;
+    it('админ сохраняет черновик отдельной кнопкой, не публикацией', async () => {
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -87,7 +91,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('пустой список плейлистов открывает создание плейлиста', async () => {
-        auth.isSuperAdmin = true;
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -102,7 +105,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('берёт из галереи любое фото и кладёт в форму уже сжатый JPEG', async () => {
-        auth.isSuperAdmin = true;
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -118,7 +120,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('показывает действия записи значками и спрашивает перед удалением', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
             {
                 id: 't1',
@@ -145,7 +146,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('черновик качает обложку с токеном, опубликованная берёт URL с версией', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(fetchTrackBlob).mockResolvedValue('blob:draft-cover');
         const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
@@ -199,7 +199,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('показывает русскую ошибку, если фото не открылось', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(prepareCoverFile).mockRejectedValueOnce(
             new Error('Это фото не открылось. Выберите снимок из галереи ещё раз — страница сожмёт его сама.'),
         );
@@ -218,7 +217,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('показывает отказ сервера по обложке', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(createMusicDraft).mockRejectedValueOnce(
             new Error('Обложка больше 2 МБ. Выберите фото ещё раз — страница сожмёт его, если браузер его откроет.'),
         );
@@ -240,7 +238,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('поднимает запись в альбоме кнопкой', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(fetchManageCollections).mockResolvedValueOnce([
             {
                 id: 'c',
@@ -296,7 +293,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('ведёт в статистику и не пишет счётчики на карточках', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
             {
                 id: 't1',

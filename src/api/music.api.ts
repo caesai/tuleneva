@@ -1,6 +1,6 @@
 /**
  * @file Каталог музыки, публикация и статистика прослушиваний и скачиваний.
- * Черновики и сводку пишет и читает только super_admin. События /music шлёт страница сама.
+ * Черновики и сводку пишет и читает admin и super_admin. События /music шлёт страница сама.
  * Крупный кадр страницы — /display, список — /thumb, шаринг и полный файл — /cover и og.jpg.
  * Скачивание — /download: сервер вписывает ID3 и отдаёт вложение.
  */
@@ -41,7 +41,7 @@ export const fetchPublishedTracks = async (): Promise<IMusicTrack[]> => {
 };
 
 /**
- * Сводка прослушиваний и скачиваний за период. Только супер-админ.
+ * Сводка прослушиваний и скачиваний за период. admin и super_admin.
  * Без периода сервер берёт семь календарных суток Москвы.
  * @param query Период и, для месяца, YYYY-MM
  * @returns Счётчики, шкала и строки записей
@@ -72,7 +72,7 @@ export const fetchMusicStats = async (query: {
 
 /**
  * Все записи студии, включая черновики.
- * @returns Список для супер-админа
+ * @returns Список для admin и super_admin
  */
 export const fetchManageTracks = async (): Promise<IMusicTrack[]> => {
     const response = await fetch('/api/music/admin/tracks', { headers: authOnly() });
@@ -345,7 +345,7 @@ export const unpublishMusicTrack = async (id: string): Promise<IMusicTrack> => {
  */
 /**
  * Все подборки, включая черновики.
- * @returns Список для супер-админа
+ * @returns Список для admin и super_admin
  */
 export const fetchManageCollections = async (): Promise<IMusicCollection[]> => {
     const response = await fetch('/api/music/admin/collections', { headers: authOnly() });

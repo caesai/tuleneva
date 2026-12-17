@@ -146,15 +146,15 @@ const signIn = async (page: Page, role: 'admin' | 'super_admin' | 'user') => {
     });
 };
 
-test('админ открывает участников, аренду и брони и возвращается к плиткам', async ({ page }) => {
+test('админ открывает участников, аренду, брони, музыку и статистику', async ({ page }) => {
     await signIn(page, 'admin');
     await page.goto('/admin');
     await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible({ timeout: 20_000 });
     await expect(page.getByRole('link', { name: /Участники/ })).toBeVisible();
     await expect(page.getByRole('link', { name: /^Аренда/ })).toBeVisible();
     await expect(page.getByRole('link', { name: /Брони/ })).toBeVisible();
-    await expect(page.getByRole('link', { name: /Музыка/ })).toHaveCount(0);
-    await expect(page.getByRole('link', { name: /Статистика/ })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /Музыка/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Статистика/ })).toBeVisible();
 
     await page.getByRole('link', { name: /Участники/ }).click();
     await expect(page.getByRole('heading', { name: 'Управление пользователями' })).toBeVisible();
@@ -168,6 +168,18 @@ test('админ открывает участников, аренду и бро
 
     await page.getByRole('link', { name: /Брони/ }).click();
     await expect(page.getByRole('heading', { name: 'Брони' })).toBeVisible();
+    await page.getByRole('link', { name: 'К разделам' }).click();
+    await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible();
+
+    await page.getByRole('link', { name: /Музыка/ }).click();
+    await expect(page.getByRole('heading', { name: 'Музыка' })).toBeVisible();
+    await expect(page.getByText(/только администратор/)).toHaveCount(0);
+    await page.getByRole('link', { name: 'К разделам' }).click();
+    await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible();
+
+    await page.getByRole('link', { name: /Статистика/ }).click();
+    await expect(page.getByRole('heading', { name: 'Статистика' })).toBeVisible();
+    await expect(page.getByText(/только администратор/)).toHaveCount(0);
     await page.getByRole('link', { name: 'К разделам' }).click();
     await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible();
 
@@ -240,6 +252,10 @@ test('прямые адреса разделов по-прежнему откр�
     await expect(page.getByRole('heading', { name: 'Аренда', exact: true })).toBeVisible();
     await page.goto('/admin/bookings');
     await expect(page.getByRole('heading', { name: 'Брони' })).toBeVisible();
+    await page.goto('/admin/music');
+    await expect(page.getByRole('heading', { name: 'Музыка' })).toBeVisible();
+    await page.goto('/admin/stats');
+    await expect(page.getByRole('heading', { name: 'Статистика' })).toBeVisible();
     await page.goto('/admin');
     await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible();
 });

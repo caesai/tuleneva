@@ -1,6 +1,6 @@
 /**
- * @file Библиотека музыки супер-админа: треки, альбомы и плейлисты отдельными списками.
- * Сводка прослушиваний живёт на /admin/stats. Сервер пускает только super_admin.
+ * @file Библиотека музыки админа: треки, альбомы и плейлисты отдельными списками.
+ * Сводка прослушиваний живёт на /admin/stats. Сервер пускает admin и super_admin.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -220,11 +220,11 @@ export const AdminMusicPage: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        if (isLoading || authStatus === 'loading' || !capabilities.isSuperAdmin) {
+        if (isLoading || authStatus === 'loading' || !capabilities.isAdmin) {
             return;
         }
         void load();
-    }, [authStatus, capabilities.isSuperAdmin, isLoading, load]);
+    }, [authStatus, capabilities.isAdmin, isLoading, load]);
 
     useEffect(() => {
         if (!loading) {
@@ -358,10 +358,10 @@ export const AdminMusicPage: React.FC = () => {
         );
     }
 
-    if (!capabilities.isSuperAdmin) {
+    if (!capabilities.isAdmin) {
         return (
             <main className={css.page}>
-                <p>Публиковать музыку может только супер-админ.</p>
+                <p>Публиковать музыку может только администратор.</p>
                 <Link to="/admin">К разделам</Link>
             </main>
         );

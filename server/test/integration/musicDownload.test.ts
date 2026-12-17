@@ -352,6 +352,29 @@ describe('music download', () => {
         expect(guest?.texts.TALB).toBeUndefined();
         expect(guest?.cover).toBeNull();
 
+        const member = await seedUser({ role: 'user' });
+        const roleGuest = await seedUser({ role: 'guest' });
+        const admin = await seedUser({ role: 'admin' });
+        const memberFile = readId3v2((await request(app)
+            .get(`/api/music/tracks/${id}/download`)
+            .set(authHeader(member))).body);
+        const roleGuestFile = readId3v2((await request(app)
+            .get(`/api/music/tracks/${id}/download`)
+            .set(authHeader(roleGuest))).body);
+        expect(memberFile?.texts.TALB).toBeUndefined();
+        expect(roleGuestFile?.texts.TALB).toBeUndefined();
+        expect((await request(app)
+            .get(`/api/music/collections/${albumId}`)
+            .set(authHeader(member))).status).toBe(404);
+        expect((await request(app)
+            .get(`/api/music/collections/${albumId}`)
+            .set(authHeader(roleGuest))).status).toBe(404);
+
+        const adminFile = readId3v2((await request(app)
+            .get(`/api/music/tracks/${id}/download`)
+            .set(authHeader(admin))).body);
+        expect(adminFile?.texts.TALB).toBe('Секрет');
+
         const owner = readId3v2((await request(app)
             .get(`/api/music/tracks/${id}/download`)
             .set(authHeader(superAdmin))).body);
@@ -364,7 +387,7 @@ describe('music download', () => {
 
         const bare = createTestApp();
         const before = await MusicEvent.countDocuments({ type: 'download', trackId: id });
-        expect(before).toBe(2);
+        expect(before).toBe(5);
         const unavailable = await request(bare).get(`/api/music/tracks/${id}/download`);
         expect(unavailable.status).toBe(503);
         expect(await MusicEvent.countDocuments({ type: 'download', trackId: id })).toBe(before);
@@ -389,10 +412,21 @@ describe('music download', () => {
         expect((await request(app).get('/api/music/tracks/aaaaaaaaaaaaaaaaaaaaaaaa/download')).status).toBe(404);
         expect((await request(app).get(`/api/music/tracks/${brokenId}/download`)).status).toBe(404);
         expect((await request(app).get(`/api/music/tracks/${draftId}/download`)).status).toBe(404);
+        const guest = await seedUser({ role: 'guest' });
+        expect((await request(app)
+            .get(`/api/music/tracks/${draftId}/download`)
+            .set(authHeader(member))).status).toBe(404);
+        expect((await request(app)
+            .get(`/api/music/tracks/${draftId}/download`)
+            .set(authHeader(guest))).status).toBe(404);
         const draftFile = await request(app)
             .get(`/api/music/tracks/${draftId}/download`)
             .set(authHeader(superAdmin));
         expect(draftFile.status).toBe(200);
+        const admin = await seedUser({ role: 'admin' });
+        expect((await request(app)
+            .get(`/api/music/tracks/${draftId}/download`)
+            .set(authHeader(admin))).status).toBe(200);
         expect(await MusicEvent.countDocuments()).toBe(0);
 
         const anon = await request(app).get(`/api/music/tracks/${nightId}/download`);
