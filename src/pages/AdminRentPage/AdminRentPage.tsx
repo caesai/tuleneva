@@ -1,7 +1,7 @@
 /**
  * @file Цели студии и общий котёл платежей.
- * На странице прогресс целей месяца и список участников.
- * Журнал, платёж, цели и добавление человека открываются окном.
+ * На странице прогресс целей месяца.
+ * Журнал, платёж, цели, участники и добавление человека открываются окном.
  * Онлайн-оплаты нет.
  */
 import React, { useCallback, useEffect, useState } from 'react';
@@ -15,6 +15,7 @@ import {
     TrashIcon,
 } from '@/components/Icons/Icons.tsx';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
+import { UserCard } from '@/components/UserCard/UserCard.tsx';
 import { APIGetUsers } from '@/api/user.api.ts';
 import {
     APIAddRentContributor,
@@ -48,6 +49,7 @@ import {
     type RentGoalKind,
     type RentGoalProgress,
     type RentGoalView,
+    type RentParticipantView,
     type RentPaymentLogEntry,
 } from '../../../shared/rentLedger.ts';
 
@@ -56,6 +58,7 @@ type RentSheet =
     | { kind: 'payments' }
     | { kind: 'mark' }
     | { kind: 'goals' }
+    | { kind: 'participants' }
     | { kind: 'roster' }
     | { kind: 'person'; userId: string }
     | null;
@@ -159,38 +162,69 @@ const GoalCard: React.FC<{ goal: RentGoalProgress }> = ({ goal }) => {
 };
 
 /**
+ * Карточка участника из журнала и, если человек ещё в студии, из списка пользователей.
+ * Username журнала дополняет пустое поле списка. Роль показывается только из списка.
+ * @param person Участник журнала
+ * @param users Люди студии
+ * @returns Человек для общей карточки и признак известной роли
+ */
+const participantCard = (
+    person: RentParticipantView,
+    users: IUser[],
+): { person: IUser; showRole: boolean } => {
+    const account = users.find((candidate) => candidate._id === person.userId);
+    if (!account) {
+        return {
+            showRole: false,
+            person: {
+                _id: person.userId,
+                first_name: person.displayName,
+                username: person.username ?? undefined,
+                role: 'user',
+            },
+        };
+    }
+    return {
+        showRole: true,
+        person: {
+            ...account,
+            username: account.username || person.username || undefined,
+        },
+    };
+};
+
+/**
  * Участники просматриваемого списка. Сумм на строке нет.
+ * Строка — та же карточка, что на /admin/users.
  * @param props.contributors Активные участники
- * @param props.onOpen Открыть карточку
+ * @param props.users Люди студии, чтобы показать роль и аватар
+ * @param props.onOpen Открыть карточку человека
  * @returns Список или пустая фраза
  */
 const ParticipantList: React.FC<{
     contributors: RentAdminResponse['contributors'];
+    users: IUser[];
     onOpen: (userId: string) => void;
-}> = ({ contributors, onOpen }) => {
+}> = ({ contributors, users, onOpen }) => {
     const people = contributors.filter((person) => person.active);
     if (people.length === 0) {
         return <p className={ui.lead}>В списке участников пока никого.</p>;
     }
     return (
-        <div className={css.shareList}>
-            <p className={css.sharesLabel} id="rent-people">Участники</p>
-            <ul className={css.shareRows} aria-labelledby="rent-people">
-                {people.map((person) => (
-                    <li key={person.userId}>
-                        <button
-                            type="button"
-                            className={css.shareRow}
-                            aria-haspopup="dialog"
-                            aria-label={person.displayName}
-                            onClick={() => onOpen(person.userId)}
-                        >
-                            <span className={css.shareName}>{person.displayName}</span>
-                            <ChevronRightIcon className={css.chevron} />
-                        </button>
-                    </li>
-                ))}
-            </ul>
+        <div className={css.participantCards}>
+            {people.map((person) => {
+                const card = participantCard(person, users);
+                return (
+                    <UserCard
+                        key={person.userId}
+                        person={card.person}
+                        showRole={card.showRole}
+                        note={person.deleted ? 'Пользователь удалён' : undefined}
+                        trailing={<ChevronRightIcon className={css.chevron} />}
+                        onOpen={() => onOpen(person.userId)}
+                    />
+                );
+            })}
         </div>
     );
 };
@@ -779,9 +813,8 @@ export const AdminRentPage: React.FC = () => {
         setNotice('Журнал очищен. Цели на месте.');
     };
 
-    const activeIds = new Set(
-        (ledger?.contributors ?? []).filter((person) => person.active).map((person) => person.userId),
-    );
+    const activePeople = (ledger?.contributors ?? []).filter((person) => person.active);
+    const activeIds = new Set(activePeople.map((person) => person.userId));
     const candidates = users.filter((person) => person._id && !activeIds.has(person._id));
     const payers = users
         .filter((person) => person._id)
@@ -869,10 +902,6 @@ export const AdminRentPage: React.FC = () => {
                                     <p className={css.figures}>{formatRentShortfall(summary.stillNeededRubles)}</p>
                                 </>
                             )}
-                            <ParticipantList
-                                contributors={ledger.contributors}
-                                onOpen={(userId) => setSheet({ kind: 'person', userId })}
-                            />
                         </section>
 
                         <div className={css.toolGroups}>
@@ -895,6 +924,17 @@ export const AdminRentPage: React.FC = () => {
                                 >
                                     <PlusIcon className={css.toolIcon} />
                                     Отметить платёж
+                                </button>
+                                <button
+                                    type="button"
+                                    className={css.tool}
+                                    onClick={() => setSheet({ kind: 'participants' })}
+                                >
+                                    <PeopleIcon className={css.toolIcon} />
+                                    Участники
+                                    {activePeople.length > 0 ? (
+                                        <span className={css.toolCount}>{activePeople.length}</span>
+                                    ) : null}
                                 </button>
                             </div>
                             <div className={css.tools}>
@@ -1098,6 +1138,21 @@ export const AdminRentPage: React.FC = () => {
                                     onCreate={(input) => {
                                         void createGoal(input);
                                     }}
+                                />
+                            </section>
+                        </ModalPopup>
+
+                        <ModalPopup
+                            isOpen={sheet?.kind === 'participants' && dialog == null}
+                            onClose={() => setSheet(null)}
+                            title="Участники"
+                            titleId="rent-people-title"
+                        >
+                            <section className={css.sheetSection} aria-label="Участники">
+                                <ParticipantList
+                                    contributors={ledger.contributors}
+                                    users={users}
+                                    onOpen={(userId) => setSheet({ kind: 'person', userId })}
                                 />
                             </section>
                         </ModalPopup>

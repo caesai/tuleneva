@@ -1,13 +1,13 @@
 /**
- * @file Строка пользователя в админке: имя, значок роли, действия в одном меню.
+ * @file Строка пользователя в админке: общая карточка человека и действия в одном меню.
  * Журнал смен ролей, пока он пуст, держит место двумя плашками.
  */
 import React from 'react';
 import { EmailAuthForm } from '@/components/EmailAuthForm/EmailAuthForm.tsx';
-import { MoreIcon, ShieldIcon, UserIcon } from '@/components/Icons/Icons.tsx';
-import { SafeAvatar } from '@/components/SafeAvatar/SafeAvatar.tsx';
+import { MoreIcon } from '@/components/Icons/Icons.tsx';
 import { Bone } from '@/components/Skeleton/Bone.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
+import { ROLE_LABELS, UserCard as UserCardView } from '@/components/UserCard/UserCard.tsx';
 import { EMAIL_AUTH_UI_ENABLED } from '@/config/emailAuthUi.ts';
 import type { IUser, TRole } from '@/types/user.types.ts';
 import {
@@ -16,13 +16,6 @@ import {
     getAssignableRoles,
 } from '@/utils/rolePermissions.ts';
 import css from './AdminPage.module.css';
-
-const ROLE_LABELS: Record<TRole, string> = {
-    guest: 'Гость',
-    user: 'Пользователь',
-    admin: 'Администратор',
-    super_admin: 'Супер администратор',
-};
 
 /** Строка журнала ролей. */
 export interface IRoleLogEntry {
@@ -64,7 +57,8 @@ const displayName = (person: IUser): string =>
     [person.first_name, person.last_name].filter(Boolean).join(' ').trim() || 'Без имени';
 
 /**
- * Карточка одного пользователя.
+ * Карточка одного пользователя со сменой роли и удалением.
+ * Внешний вид строки общий с участниками аренды.
  * @param props Пользователь, права и обработчики
  * @returns Карточка
  */
@@ -90,39 +84,22 @@ export const UserCard: React.FC<UserCardProps> = ({
     const roleSelectDisabled = person._id === actor._id || allowedRoles.length === 0;
     const deleteDisabled = !canDeleteUser(actor.role, person.role, person._id === actor._id);
     const canEditEmail = EMAIL_AUTH_UI_ENABLED && canAssignRole(actor.role, person.role, person.role);
-    const meta = [person.bandName, person.emailLogin].filter(Boolean).join(' · ');
 
     return (
-        <article className={css.userCard}>
-            <SafeAvatar
-                src={person.photo_url || undefined}
-                fallback={name.charAt(0).toUpperCase() || '?'}
-                sx={{ width: 40, height: 40, fontSize: 15 }}
-            />
-            <div className={css.userIdentity}>
-                <div className={css.userTitleRow}>
-                    <p className={css.userName}>{name}</p>
-                    <span className={css.rolePill}>
-                        {person.role === 'admin' || person.role === 'super_admin'
-                            ? <ShieldIcon className={css.roleIcon} />
-                            : <UserIcon className={css.roleIcon} />}
-                        {ROLE_LABELS[person.role]}
-                    </span>
-                </div>
-                <p className={css.userHandle}>
-                    {person.username ? `@${person.username}` : 'без username'}
-                </p>
-                {meta ? <p className={css.userMeta}>{meta}</p> : null}
-            </div>
-            <button
-                type="button"
-                className={css.iconButton}
-                aria-expanded={menuOpen}
-                aria-label={`Действия ${name}`}
-                onClick={onToggleMenu}
-            >
-                <MoreIcon className={css.iconGlyph} />
-            </button>
+        <UserCardView
+            person={person}
+            trailing={(
+                <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-expanded={menuOpen}
+                    aria-label={`Действия ${name}`}
+                    onClick={onToggleMenu}
+                >
+                    <MoreIcon className={css.iconGlyph} />
+                </button>
+            )}
+        >
             {menuOpen ? (
                 <div className={css.menu}>
                     <label className={css.menuLabel}>
@@ -207,7 +184,7 @@ export const UserCard: React.FC<UserCardProps> = ({
                     )}
                 </div>
             ) : null}
-        </article>
+        </UserCardView>
     );
 };
 
