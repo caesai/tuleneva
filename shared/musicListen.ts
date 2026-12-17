@@ -29,11 +29,11 @@ export type MusicEventType = (typeof MUSIC_EVENT_TYPES)[number];
  */
 export const MUSIC_EVENT_DEDUPE_MS = 30 * 60 * 1000;
 
-/** Скользящее окно сводки в админке, в сутках. */
+/**
+ * Длина периода «7 дней»: календарные сутки Москвы, включая сегодня.
+ * Это не скользящие 168 часов.
+ */
 export const MUSIC_STATS_DAYS = 7 as const;
-
-/** Сколько источников и записей показывать в сводке. */
-export const MUSIC_STATS_TOP = 5;
 
 /** Доля длительности, после которой слушание считается дослушанным. Конец записи тоже считается. */
 export const MUSIC_COMPLETE_RATIO = 0.9;

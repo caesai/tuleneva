@@ -1,0 +1,271 @@
+/**
+ * @file Экран статистики. Те же поля, что у броней: #111, #767676, рамка #e6e6e6, радиус 16px.
+ * На телефоне итоги — сетка 2×2, график на всю ширину.
+ */
+
+.page {
+    background: #fff;
+    color: #111;
+    min-height: 100vh;
+}
+
+.shell {
+    width: min(960px, 100%);
+    margin: 0 auto;
+    padding: 16px 16px 48px;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+}
+
+.section {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    min-width: 0;
+}
+
+.sectionTitle {
+    margin: 0;
+    font-size: 20px;
+    font-weight: 650;
+    line-height: 1.3;
+}
+
+.periods {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid #e6e6e6;
+    border-radius: 12px;
+}
+
+.period {
+    min-height: 44px;
+    padding: 6px 4px;
+    border: none;
+    border-radius: 10px;
+    background: transparent;
+    color: #767676;
+    font: inherit;
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.2;
+    cursor: pointer;
+}
+
+.period[aria-selected='true'] {
+    background: #111;
+    color: #fff;
+}
+
+.period:focus-visible {
+    outline: 2px solid #111;
+    outline-offset: 2px;
+}
+
+.monthNav {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.monthNav h3 {
+    margin: 0;
+    flex: 1;
+    font-size: 20px;
+    font-weight: 650;
+    text-align: center;
+    text-transform: capitalize;
+}
+
+.monthNav button:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.kpis {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.kpi {
+    margin: 0;
+    min-width: 0;
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    background: #fff;
+}
+
+.kpiLabel {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 650;
+    line-height: 1.3;
+    color: #767676;
+}
+
+.kpiValue {
+    margin: 0;
+    font-size: 28px;
+    font-weight: 650;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+    font-variant-numeric: tabular-nums;
+    color: #111;
+}
+
+.kpiHint {
+    margin: 0;
+    font-size: 12px;
+    line-height: 1.35;
+    color: #767676;
+}
+
+.block {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+    border: 1px solid #e6e6e6;
+    border-radius: 16px;
+    padding: 12px;
+}
+
+.block h3 {
+    margin: 0;
+    font-size: 16px;
+    font-weight: 650;
+}
+
+.note,
+.empty {
+    margin: 0;
+    color: #767676;
+    font-size: 14px;
+    line-height: 1.45;
+}
+
+.chartPlot {
+    width: 100%;
+    min-width: 0;
+}
+
+.legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.legend li {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: #111;
+    font-size: 13px;
+    font-weight: 650;
+}
+
+.swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+.tableWrap {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+.table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+}
+
+.table th,
+.table td {
+    padding: 8px 4px;
+    border-bottom: 1px solid #e6e6e6;
+    text-align: right;
+    white-space: nowrap;
+    font-weight: 500;
+}
+
+.table thead th {
+    color: #767676;
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.name {
+    text-align: left;
+    white-space: normal;
+    min-width: 0;
+}
+
+.trackTitle {
+    display: block;
+    font-weight: 650;
+    line-height: 1.3;
+}
+
+.trackMeta {
+    display: block;
+    margin-top: 2px;
+    color: #767676;
+    font-size: 12px;
+    font-weight: 500;
+    line-height: 1.35;
+}
+
+.errorRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+
+.skeleton {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.srOnly {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+    border: 0;
+}
+
+@media (min-width: 800px) {
+    .kpis {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 380px) {
+    .kpiValue {
+        font-size: 24px;
+    }
+}

@@ -442,30 +442,26 @@ describe('music download', () => {
             .set(authHeader(superAdmin));
         expect(stats.status).toBe(200);
         const body = MusicStatsResponseSchema.parse(stats.body);
+        expect(body.period.kind).toBe('7d');
         expect(body.summary.downloads).toBe(3);
         expect(body.summary.plays).toBe(0);
         expect(body.summary.completes).toBe(0);
         expect(body.summary.shares).toBe(0);
-        expect(body.tracks[nightId]).toEqual({
-            plays7d: 0,
-            playsAll: 0,
-            completes7d: 0,
-            completesAll: 0,
-            downloads7d: 2,
-            downloadsAll: 3,
+        expect(body.tracks.find((row) => row.trackId === nightId)).toMatchObject({
+            plays: 0,
+            completes: 0,
+            downloads: 2,
+            shares: 0,
+            published: true,
         });
-        expect(body.tracks[dawnId]).toEqual({
-            plays7d: 0,
-            playsAll: 0,
-            completes7d: 0,
-            completesAll: 0,
-            downloads7d: 1,
-            downloadsAll: 1,
+        expect(body.tracks.find((row) => row.trackId === dawnId)).toMatchObject({
+            downloads: 1,
+            plays: 0,
         });
-        expect(body.tracks[draftId]).toBeUndefined();
-        expect(body.tracks[brokenId]).toBeUndefined();
-        expect(body.albums).toEqual({});
-        expect(body.playlists).toEqual({});
+        expect(body.tracks.find((row) => row.trackId === draftId)).toBeUndefined();
+        expect(body.tracks.find((row) => row.trackId === brokenId)).toBeUndefined();
+        expect(body).not.toHaveProperty('albums');
+        expect(body).not.toHaveProperty('playlists');
         expect(JSON.stringify(body)).not.toContain(docs[0]?.sessionId);
 
         const errorLog = vi.spyOn(console, 'error').mockImplementation(() => undefined);

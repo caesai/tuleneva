@@ -122,7 +122,7 @@ export const createMusicRouter = ({
 
     /**
      * @route GET /api/music/admin/stats
-     * @description Сводка за 7 дней и счётчики записей, альбомов и плейлистов.
+     * @description Сводка за период: 7d, 30d, месяц Москвы или всё время.
      * @access super_admin
      */
     router.get('/admin/stats', ...superAdmin, getMusicStats);

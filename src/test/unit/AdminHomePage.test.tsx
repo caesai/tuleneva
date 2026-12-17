@@ -52,10 +52,11 @@ describe('AdminHomePage', () => {
         expect(rent.querySelector('svg')).not.toBeNull();
         expect(bookings.querySelector('svg')).not.toBeNull();
         expect(screen.queryByRole('link', { name: /Музыка/ })).not.toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: /Статистика/ })).not.toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'К расписанию' })).toHaveAttribute('href', '/app');
     });
 
-    it('супер-админу добавляет музыку', () => {
+    it('супер-админу добавляет музыку и статистику', () => {
         auth.isSuperAdmin = true;
         render(
             <MemoryRouter>
@@ -64,8 +65,11 @@ describe('AdminHomePage', () => {
         );
 
         const music = screen.getByRole('link', { name: /Музыка/ });
+        const stats = screen.getByRole('link', { name: /Статистика/ });
         expect(music).toHaveAttribute('href', '/admin/music');
+        expect(stats).toHaveAttribute('href', '/admin/stats');
         expect(music.querySelector('svg')).not.toBeNull();
+        expect(stats.querySelector('svg')).not.toBeNull();
         expect(screen.getByRole('link', { name: /Участники/ })).toBeInTheDocument();
     });
 });

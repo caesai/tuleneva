@@ -8,8 +8,6 @@ import type { Request, RequestHandler, Response } from 'express';
 import mongoose from 'mongoose';
 import {
     MUSIC_EVENT_DEDUPE_MS,
-    MUSIC_STATS_DAYS,
-    MUSIC_STATS_TOP,
     type MusicEventType,
     sanitizeMusicSource,
 } from '../../shared/musicListen';
@@ -18,36 +16,19 @@ import {
     MusicEventResponseSchema,
     MusicStatsResponseSchema,
 } from '../../shared/contracts/music';
+import {
+    dayBucketsForRange,
+    formatMusicDayLabel,
+    formatMusicMonthLabel,
+    monthSpanKeys,
+    moscowDayKey,
+    moscowMonthKey,
+    resolveMusicStatsRange,
+} from '../../shared/musicStats';
 import MusicCollection from '../models/MusicCollection';
 import MusicEvent from '../models/MusicEvent';
 import MusicTrack from '../models/MusicTrack';
-
-const STATS_WINDOW_MS = MUSIC_STATS_DAYS * 24 * 60 * 60 * 1000;
-
-/** Счётчики прослушивания одной цели. */
-interface ItemStats {
-    plays7d: number;
-    playsAll: number;
-    completes7d: number;
-    completesAll: number;
-}
-
-/** Счётчики записи: прослушивания и скачивания за то же окно. */
-interface TrackStats extends ItemStats {
-    downloads7d: number;
-    downloadsAll: number;
-}
-
-/** Строка агрегации по id записи или подборки. */
-interface CountRow {
-    _id: string | null;
-    plays7d: number;
-    playsAll: number;
-    completes7d: number;
-    completesAll: number;
-    downloads7d?: number;
-    downloadsAll?: number;
-}
+import { loadAlbumIndex } from './musicPresenter';
 
 /**
  * Приводит id к нижнему регистру или к null.
@@ -239,187 +220,158 @@ export const recordTrackDownload = async (
     }
 };
 
+/** Четыре счётчика одного окна. */
+interface MusicTotals {
+    plays: number;
+    completes: number;
+    downloads: number;
+    shares: number;
+}
+
+/** Событие, которое нужно разложить по суткам Москвы. */
+interface StatsEvent {
+    type?: string;
+    createdAt?: Date;
+    trackId?: string | null;
+    source?: string | null;
+}
+
 /**
- * Прослушивания из строки агрегации.
- * @param row Строка Mongo
- * @returns Счётчики без скачиваний
+ * Пустые счётчики.
+ * @returns Нули
  */
-const playStats = (row: CountRow): ItemStats => ({
-    plays7d: row.plays7d,
-    playsAll: row.playsAll,
-    completes7d: row.completes7d,
-    completesAll: row.completesAll,
+const emptyTotals = (): MusicTotals => ({
+    plays: 0,
+    completes: 0,
+    downloads: 0,
+    shares: 0,
 });
 
 /**
- * Складывает агрегацию в карту id → счётчики прослушивания.
- * @param rows Строки Mongo
- * @returns Карта для альбомов и плейлистов
+ * Прибавляет одно событие к счётчикам.
+ * @param totals Куда складывать
+ * @param type Тип события
  */
-const toStatsMap = (rows: CountRow[]): Record<string, ItemStats> => {
-    const map: Record<string, ItemStats> = {};
-    for (const row of rows) {
-        if (!row._id) {
-            continue;
-        }
-        map[String(row._id)] = playStats(row);
+const addTotal = (totals: MusicTotals, type: string | undefined): void => {
+    if (type === 'play_start') {
+        totals.plays += 1;
+    } else if (type === 'play_complete') {
+        totals.completes += 1;
+    } else if (type === 'download') {
+        totals.downloads += 1;
+    } else if (type === 'share') {
+        totals.shares += 1;
     }
-    return map;
 };
 
 /**
- * Складывает агрегацию записи: прослушивания и скачивания.
- * @param rows Строки Mongo
- * @returns Карта для записей
- */
-const toTrackStatsMap = (rows: CountRow[]): Record<string, TrackStats> => {
-    const map: Record<string, TrackStats> = {};
-    for (const row of rows) {
-        if (!row._id) {
-            continue;
-        }
-        map[String(row._id)] = {
-            ...playStats(row),
-            downloads7d: row.downloads7d ?? 0,
-            downloadsAll: row.downloadsAll ?? 0,
-        };
-    }
-    return map;
-};
-
-/**
- * Считает прослушивания и дослушивания по одному полю id.
- * Для записи добавляет скачивания за то же окно и за всё время.
- * Скачивание не несёт albumId и playlistId, поэтому в подборки не входит.
- * @param field trackId, albumId или playlistId
- * @param since Начало окна «7 дней» для полей `*7d`
- * @param withDownloads Считать `download` вместе с прослушиваниями
- * @returns Строки агрегации
- */
-const countByField = (
-    field: 'trackId' | 'albumId' | 'playlistId',
-    since: Date,
-    withDownloads = false,
-) => {
-    const types: MusicEventType[] = withDownloads
-        ? ['play_start', 'play_complete', 'download']
-        : ['play_start', 'play_complete'];
-    return MusicEvent.aggregate<CountRow>([
-        {
-            $match: {
-                type: { $in: types },
-                [field]: { $nin: [null, ''] },
-            },
-        },
-        {
-            $group: {
-                _id: `$${field}`,
-                playsAll: { $sum: { $cond: [{ $eq: ['$type', 'play_start'] }, 1, 0] } },
-                plays7d: {
-                    $sum: {
-                        $cond: [{
-                            $and: [
-                                { $eq: ['$type', 'play_start'] },
-                                { $gte: ['$createdAt', since] },
-                            ],
-                        }, 1, 0],
-                    },
-                },
-                completesAll: { $sum: { $cond: [{ $eq: ['$type', 'play_complete'] }, 1, 0] } },
-                completes7d: {
-                    $sum: {
-                        $cond: [{
-                            $and: [
-                                { $eq: ['$type', 'play_complete'] },
-                                { $gte: ['$createdAt', since] },
-                            ],
-                        }, 1, 0],
-                    },
-                },
-                downloadsAll: { $sum: { $cond: [{ $eq: ['$type', 'download'] }, 1, 0] } },
-                downloads7d: {
-                    $sum: {
-                        $cond: [{
-                            $and: [
-                                { $eq: ['$type', 'download'] },
-                                { $gte: ['$createdAt', since] },
-                            ],
-                        }, 1, 0],
-                    },
-                },
-            },
-        },
-    ]);
-};
-
-/**
- * Сводка за 7 дней и счётчики по библиотеке.
- * Скачивания в `summary.downloads` — то же окно, что у прослушиваний.
- * По записи есть ещё `downloadsAll`. Подборки скачивания не несут.
+ * Сводка за период. Без `period` — семь календарных суток Москвы, включая сегодня.
+ * Сутки режутся по Europe/Moscow: полночь — 21:00 предыдущих суток UTC.
+ * Источники — только `play_start`. Скачивание метки не несёт, share — отдельное событие.
+ * Шкала заполняет дни и месяцы без событий нулями.
  * @route GET /api/music/admin/stats
  * @access super_admin
- * @param _req Не используется: роль уже проверена
- * @param res Счётчики без сессий и userId
+ * @param req Query `period` и, для месяца, `month`
+ * @param res Счётчики без сессий и userId. 400 — неизвестный период или месяц
  */
-export const getMusicStats = async (_req: Request, res: Response): Promise<void> => {
+export const getMusicStats = async (req: Request, res: Response): Promise<void> => {
+    const now = new Date();
+    const resolved = resolveMusicStatsRange({
+        period: req.query.period,
+        month: req.query.month,
+    }, now);
+    if (!resolved.ok) {
+        res.status(400).json({ message: resolved.message });
+        return;
+    }
+    const range = resolved.range;
     try {
-        const since = new Date(Date.now() - STATS_WINDOW_MS);
-        const [summaryRows, sourceRows, trackRows, byTrack, byAlbum, byPlaylist] = await Promise.all([
-            MusicEvent.aggregate<{ _id: string; count: number }>([
-                { $match: { createdAt: { $gte: since } } },
-                { $group: { _id: '$type', count: { $sum: 1 } } },
-            ]),
-            MusicEvent.aggregate<{ _id: string | null; count: number }>([
-                { $match: { createdAt: { $gte: since }, type: 'play_start' } },
-                { $group: { _id: { $ifNull: ['$source', ''] }, count: { $sum: 1 } } },
-                { $sort: { count: -1, _id: 1 } },
-                { $limit: MUSIC_STATS_TOP },
-            ]),
-            MusicEvent.aggregate<{ _id: string; plays: number }>([
-                {
-                    $match: {
-                        createdAt: { $gte: since },
-                        type: 'play_start',
-                        trackId: { $nin: [null, ''] },
-                    },
-                },
-                { $group: { _id: '$trackId', plays: { $sum: 1 } } },
-                { $sort: { plays: -1, _id: 1 } },
-                { $limit: MUSIC_STATS_TOP },
-            ]),
-            countByField('trackId', since, true),
-            countByField('albumId', since),
-            countByField('playlistId', since),
+        const createdAt = range.from
+            ? { $gte: range.from, $lt: range.to }
+            : { $lte: range.to };
+        const [docs, albumIndex] = await Promise.all([
+            MusicEvent.find({ createdAt }).select('type createdAt trackId source').lean<StatsEvent[]>(),
+            loadAlbumIndex(),
         ]);
-        const countOf = (type: string) => summaryRows.find((row) => row._id === type)?.count ?? 0;
-        const ids = trackRows
-            .map((row) => row._id)
-            .filter((id) => mongoose.Types.ObjectId.isValid(id));
-        const known = await MusicTrack.find({ _id: { $in: ids } }).select('title');
-        const titles = new Map(known.map((track) => [String(track._id), track.title]));
-        const body = {
-            days: MUSIC_STATS_DAYS,
-            summary: {
-                plays: countOf('play_start'),
-                completes: countOf('play_complete'),
-                shares: countOf('share'),
-                downloads: countOf('download'),
-                topSources: sourceRows.map((row) => ({
-                    source: row._id ?? '',
-                    count: row.count,
-                })),
-                topTracks: trackRows.map((row) => ({
-                    trackId: String(row._id),
-                    title: titles.get(String(row._id)) ?? 'Запись удалена',
-                    plays: row.plays,
-                })),
+        const summary = emptyTotals();
+        const byBucket = new Map<string, MusicTotals>();
+        const byTrack = new Map<string, MusicTotals>();
+        const bySource = new Map<string, number>();
+        for (const doc of docs) {
+            if (!doc.createdAt) {
+                continue;
+            }
+            addTotal(summary, doc.type);
+            const key = range.granularity === 'month'
+                ? moscowMonthKey(doc.createdAt)
+                : moscowDayKey(doc.createdAt);
+            const bucket = byBucket.get(key) ?? emptyTotals();
+            addTotal(bucket, doc.type);
+            byBucket.set(key, bucket);
+            if (doc.trackId) {
+                const row = byTrack.get(doc.trackId) ?? emptyTotals();
+                addTotal(row, doc.type);
+                byTrack.set(doc.trackId, row);
+            }
+            if (doc.type === 'play_start') {
+                const source = doc.source ?? '';
+                bySource.set(source, (bySource.get(source) ?? 0) + 1);
+            }
+        }
+        const keys = range.kind === 'all'
+            ? monthSpanKeys([...byBucket.keys()], now)
+            : range.from
+                ? dayBucketsForRange(range.from, range.to)
+                : [];
+        const timeline = keys.map((bucket) => ({
+            bucket,
+            label: range.granularity === 'month'
+                ? formatMusicMonthLabel(bucket)
+                : formatMusicDayLabel(bucket),
+            ...(byBucket.get(bucket) ?? emptyTotals()),
+        }));
+        const trackIds = [...byTrack.keys()];
+        const validIds = trackIds.filter((id) => mongoose.Types.ObjectId.isValid(id));
+        const known = validIds.length === 0
+            ? []
+            : await MusicTrack.find({ _id: { $in: validIds } }).select('title credits status');
+        const knownById = new Map(known.map((track) => [String(track._id), track]));
+        const tracks = trackIds.map((trackId) => {
+            const totals = byTrack.get(trackId) ?? emptyTotals();
+            const track = knownById.get(trackId);
+            const album = albumIndex.get(trackId);
+            return {
+                trackId,
+                title: track?.title ?? 'Запись удалена',
+                credits: track?.credits ?? '',
+                albumTitle: album?.title ?? null,
+                published: track?.status === 'published',
+                ...totals,
+            };
+        }).sort((a, b) => (
+            b.plays - a.plays
+            || b.downloads - a.downloads
+            || a.title.localeCompare(b.title, 'ru')
+            || a.trackId.localeCompare(b.trackId)
+        ));
+        const sources = [...bySource.entries()]
+            .map(([source, count]) => ({ source, count }))
+            .sort((a, b) => b.count - a.count || (a.source < b.source ? -1 : a.source > b.source ? 1 : 0));
+        const body = MusicStatsResponseSchema.parse({
+            period: {
+                kind: range.kind,
+                ...(range.month ? { month: range.month } : {}),
+                from: range.from ? range.from.toISOString() : null,
+                to: range.to.toISOString(),
+                granularity: range.granularity,
             },
-            tracks: toTrackStatsMap(byTrack),
-            albums: toStatsMap(byAlbum),
-            playlists: toStatsMap(byPlaylist),
-        };
+            summary,
+            timeline,
+            sources,
+            tracks,
+        });
         res.set('Cache-Control', 'no-store');
-        res.json(MusicStatsResponseSchema.parse(body));
+        res.json(body);
     } catch (err) {
         console.error('Music stats failed:', err);
         res.status(500).json({ message: 'Не удалось собрать статистику.' });

@@ -10,6 +10,7 @@ import type {
     IMusicStats,
     IMusicTrack,
     TMusicCollectionType,
+    TMusicStatsPeriod,
 } from '@/types/music.types.ts';
 import {
     COVER_PAGE_FALLBACK_WIDTH,
@@ -40,11 +41,27 @@ export const fetchPublishedTracks = async (): Promise<IMusicTrack[]> => {
 };
 
 /**
- * Сводка прослушиваний и скачиваний. Только супер-админ.
- * @returns Счётчики за 7 дней и за всё время
+ * Сводка прослушиваний и скачиваний за период. Только супер-админ.
+ * Без периода сервер берёт семь календарных суток Москвы.
+ * @param query Период и, для месяца, YYYY-MM
+ * @returns Счётчики, шкала и строки записей
  */
-export const fetchMusicStats = async (): Promise<IMusicStats> => {
-    const response = await fetch('/api/music/admin/stats', { headers: authOnly() });
+export const fetchMusicStats = async (query: {
+    period?: TMusicStatsPeriod;
+    month?: string;
+} = {}): Promise<IMusicStats> => {
+    const params = new URLSearchParams();
+    if (query.period) {
+        params.set('period', query.period);
+    }
+    if (query.month) {
+        params.set('month', query.month);
+    }
+    const search = params.toString();
+    const response = await fetch(
+        `/api/music/admin/stats${search ? `?${search}` : ''}`,
+        { headers: authOnly() },
+    );
     if (!response.ok) {
         const error = new Error('Не удалось загрузить статистику.') as Error & { status?: number };
         error.status = response.status;
