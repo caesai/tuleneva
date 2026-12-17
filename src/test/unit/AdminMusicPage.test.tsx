@@ -44,7 +44,7 @@ vi.mock('@/api/music.api.ts', () => ({
     fetchManageCollections: vi.fn().mockResolvedValue([]),
     fetchMusicStats: vi.fn().mockResolvedValue({
         days: 7,
-        summary: { plays: 0, completes: 0, shares: 0, topSources: [], topTracks: [] },
+        summary: { plays: 0, downloads: 0, completes: 0, shares: 0, topSources: [], topTracks: [] },
         tracks: {},
         albums: {},
         playlists: {},
@@ -316,6 +316,15 @@ describe('AdminMusicPage', () => {
                 status: 'published',
                 albumTitle: 'Север',
             },
+            {
+                id: 't2',
+                title: 'Тишина',
+                credits: 'Север',
+                description: null,
+                hasCover: false,
+                publishedAt: null,
+                status: 'draft',
+            },
         ]);
         vi.mocked(fetchManageCollections).mockResolvedValueOnce([
             {
@@ -343,13 +352,21 @@ describe('AdminMusicPage', () => {
             days: 7,
             summary: {
                 plays: 12,
+                downloads: 1,
                 completes: 4,
                 shares: 3,
                 topSources: [{ source: 'instagram', count: 8 }, { source: '', count: 2 }],
                 topTracks: [{ trackId: 't1', title: 'Ночь', plays: 6 }],
             },
             tracks: {
-                t1: { plays7d: 6, playsAll: 10, completes7d: 2, completesAll: 4 },
+                t1: {
+                    plays7d: 6,
+                    playsAll: 10,
+                    completes7d: 2,
+                    completesAll: 4,
+                    downloads7d: 2,
+                    downloadsAll: 4,
+                },
             },
             albums: {
                 c: { plays7d: 5, playsAll: 9, completes7d: 1, completesAll: 3 },
@@ -366,12 +383,14 @@ describe('AdminMusicPage', () => {
         );
         const summary = await screen.findByLabelText('Сводка за 7 дней');
         expect(summary).toHaveTextContent('12 прослушиваний');
+        expect(summary).toHaveTextContent('1 скачивание');
         expect(summary).toHaveTextContent('до конца 4');
         expect(summary).toHaveTextContent('поделились 3');
         expect(summary).toHaveTextContent('instagram 8');
         expect(summary).toHaveTextContent('без метки 2');
         expect(summary).toHaveTextContent('Ночь 6');
-        expect(screen.getByText('7 дней: 6 прослуш., 2 до конца. Всего: 10 прослуш., 4 до конца')).toBeInTheDocument();
+        expect(screen.getByText('7 дней: 6 прослуш., 2 скач., 2 до конца. Всего: 10 прослуш., 4 скач., 4 до конца')).toBeInTheDocument();
+        expect(screen.getByText('7 дней: 0 прослуш., 0 скач., 0 до конца. Всего: 0 прослуш., 0 скач., 0 до конца')).toBeInTheDocument();
 
         await user.click(screen.getByRole('tab', { name: 'Альбомы' }));
         expect(screen.getByText('7 дней: 5 прослуш., 1 до конца. Всего: 9 прослуш., 3 до конца')).toBeInTheDocument();

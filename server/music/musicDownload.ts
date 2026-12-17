@@ -2,6 +2,7 @@
  * @file Скачивание MP3 с ID3v2 из текущих полей записи.
  * Байты в хранилище не переписываются: `/audio` остаётся потоком исходника.
  * Ответ не кэшируется, поэтому правка названия или обложки видна сразу.
+ * Успешная отдача опубликованной записи пишет событие download и не роняет файл, если запись не удалась.
  */
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
@@ -12,6 +13,7 @@ import MusicCollection, { type MusicCollectionDocument } from '../models/MusicCo
 import MusicTrack, { type MusicTrackDocument } from '../models/MusicTrack';
 import type { ObjectStorage } from '../storage/objectStorage';
 import { embedId3v2, type Id3Cover } from './id3';
+import { recordTrackDownload } from './musicEvents';
 import { detectCover } from './musicValidation';
 
 /**
@@ -185,7 +187,9 @@ const coverFromCollection = async (
  * @route GET /api/music/tracks/:id/download
  * @description MP3 с актуальными ID3v2: название, исполнитель, обложка, альбом и номер.
  * Своя обложка, иначе кадр подборки из `?from=` (как в строке списка), иначе обложка альбома.
- * Нет картинки — файл всё равно отдаётся. Исходный объект и статистика прослушивания не меняются.
+ * Нет картинки — файл всё равно отдаётся. Исходный объект и прослушивания не меняются.
+ * Успешная отдача опубликованной записи пишет `download` в `music_events`.
+ * Черновик, 404 и ошибка сборки событие не пишут. Сбой записи события файл не отменяет.
  * @param req Запрос
  * @param res Ответ
  * @param storage Хранилище или null
@@ -238,6 +242,9 @@ export const sendTrackDownload = async (
             trackNumber: albumVisible && album ? await trackNumberLabel(album, track) : null,
             cover,
         });
+        if (track.status === 'published') {
+            await recordTrackDownload(String(track._id), req.dbUser?._id ?? null);
+        }
         res.status(200);
         res.set('Content-Type', 'audio/mpeg');
         res.set('Content-Length', String(body.length));

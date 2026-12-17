@@ -83,6 +83,7 @@ describe('music events', () => {
             { type: 'share', sessionId: session },
             { type: 'play_start', sessionId: session, trackId, source: 'hello world' },
             { type: 'play_start', sessionId: session, trackId, note: 'лишнее' },
+            { type: 'download', sessionId: session, trackId },
         ];
         for (const body of cases) {
             const res = await request(app).post('/api/music/events').send(body);
@@ -293,6 +294,7 @@ describe('music events', () => {
         expect(body.summary.plays).toBe(2);
         expect(body.summary.completes).toBe(1);
         expect(body.summary.shares).toBe(1);
+        expect(body.summary.downloads).toBe(0);
         expect(body.summary.topSources).toEqual([
             { source: '', count: 1 },
             { source: 'instagram', count: 1 },
@@ -306,8 +308,16 @@ describe('music events', () => {
             playsAll: 2,
             completes7d: 1,
             completesAll: 1,
+            downloads7d: 0,
+            downloadsAll: 0,
         });
-        expect(body.tracks[dawn]).toMatchObject({ plays7d: 1, playsAll: 1, completes7d: 0 });
+        expect(body.tracks[dawn]).toMatchObject({
+            plays7d: 1,
+            playsAll: 1,
+            completes7d: 0,
+            downloads7d: 0,
+            downloadsAll: 0,
+        });
         expect(body.albums[albumId]).toEqual({
             plays7d: 1,
             playsAll: 2,

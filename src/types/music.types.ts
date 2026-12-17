@@ -74,8 +74,18 @@ export interface IMusicItemStats {
 }
 
 /**
+ * Счётчики записи. Скачивания — то же окно 7 дней и всё время, что у прослушиваний.
+ * У альбома и плейлиста этих полей нет: скачивание пишется только на запись.
+ */
+export interface IMusicTrackStats extends IMusicItemStats {
+    downloads7d: number;
+    downloadsAll: number;
+}
+
+/**
  * Сводка для супер-админа. Сессий и userId здесь нет.
  * `source` пустой — заходы без метки.
+ * `downloads` — успешные скачивания за те же 7 дней, что и `plays`.
  */
 export interface IMusicStats {
     days: 7;
@@ -83,10 +93,11 @@ export interface IMusicStats {
         plays: number;
         completes: number;
         shares: number;
+        downloads: number;
         topSources: { source: string; count: number }[];
         topTracks: { trackId: string; title: string; plays: number }[];
     };
-    tracks: Record<string, IMusicItemStats>;
+    tracks: Record<string, IMusicTrackStats>;
     albums: Record<string, IMusicItemStats>;
     playlists: Record<string, IMusicItemStats>;
 }

@@ -1,8 +1,8 @@
 /**
- * @file Контракт публичного каталога музыки и анонимной статистики прослушиваний.
+ * @file Контракт публичного каталога музыки и анонимной статистики прослушиваний и скачиваний.
  */
 import { z } from 'zod';
-import { MUSIC_EVENT_TYPES, MUSIC_STATS_DAYS } from '../musicListen';
+import { MUSIC_CLIENT_EVENT_TYPES, MUSIC_STATS_DAYS } from '../musicListen';
 
 /**
  * sha256 сохранённых байтов обложки.
@@ -90,9 +90,10 @@ const optionalObjectId = z.string().regex(/^[a-f\d]{24}$/i).nullable().optional(
  * Тело POST /api/music/events.
  * play_start и play_complete требуют trackId. share — хотя бы одну цель.
  * Проверка целей живёт в обработчике: черновик не считается.
+ * `download` в это тело не входит: событие пишет только отдача файла.
  */
 export const MusicEventRequestSchema = z.object({
-    type: z.enum(MUSIC_EVENT_TYPES),
+    type: z.enum(MUSIC_CLIENT_EVENT_TYPES),
     sessionId: z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i),
     trackId: optionalObjectId,
     albumId: optionalObjectId,
@@ -106,12 +107,22 @@ export const MusicEventResponseSchema = z.object({
     deduped: z.boolean().optional(),
 }).strict();
 
-/** Счётчики одной записи, альбома или плейлиста. */
+/** Счётчики прослушивания одной записи, альбома или плейлиста. */
 export const MusicItemStatsSchema = z.object({
     plays7d: z.number().int().nonnegative(),
     playsAll: z.number().int().nonnegative(),
     completes7d: z.number().int().nonnegative(),
     completesAll: z.number().int().nonnegative(),
+}).strict();
+
+/**
+ * Счётчики записи: прослушивания и скачивания.
+ * Окно `*7d` то же, что у сводки. `*All` — всё время.
+ * Скачивание не привязано к альбому или плейлисту, поэтому у подборок этих полей нет.
+ */
+export const MusicTrackStatsSchema = MusicItemStatsSchema.extend({
+    downloads7d: z.number().int().nonnegative(),
+    downloadsAll: z.number().int().nonnegative(),
 }).strict();
 
 /** Сводка GET /api/music/admin/stats. userId и sessionId сюда не попадают. */
@@ -121,6 +132,8 @@ export const MusicStatsResponseSchema = z.object({
         plays: z.number().int().nonnegative(),
         completes: z.number().int().nonnegative(),
         shares: z.number().int().nonnegative(),
+        /** Успешные скачивания опубликованных записей за то же окно, что и plays. */
+        downloads: z.number().int().nonnegative(),
         topSources: z.array(z.object({
             source: z.string(),
             count: z.number().int().nonnegative(),
@@ -131,7 +144,7 @@ export const MusicStatsResponseSchema = z.object({
             plays: z.number().int().nonnegative(),
         }).strict()),
     }).strict(),
-    tracks: z.record(z.string(), MusicItemStatsSchema),
+    tracks: z.record(z.string(), MusicTrackStatsSchema),
     albums: z.record(z.string(), MusicItemStatsSchema),
     playlists: z.record(z.string(), MusicItemStatsSchema),
 }).strict();
