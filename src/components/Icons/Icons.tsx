@@ -70,6 +70,19 @@ export const YouTubeIcon: React.FC<IconProps> = ({ className }) => (
 );
 
 /**
+ * Скачать: стрелка в лоток. Тот же контур 1.75, что у «Поделиться».
+ * @param props.className Размер
+ * @returns SVG
+ */
+export const DownloadIcon: React.FC<IconProps> = ({ className }) => (
+    <LineIcon className={className}>
+        <path d="M12 4v9" />
+        <path d="m8 10 4 4 4-4" />
+        <path d="M5 17.5v1.25A1.75 1.75 0 0 0 6.75 20.5h10.5A1.75 1.75 0 0 0 19 18.75V17.5" />
+    </LineIcon>
+);
+
+/**
  * Поделиться: стрелка из рамки.
  * @param props.className Размер
  * @returns SVG

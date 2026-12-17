@@ -1,9 +1,10 @@
 /**
- * @file Строки записей: выбрать, слушать, ссылка. Плеер живёт у родителя.
+ * @file Строки записей: выбрать, слушать, скачать, ссылка. Плеер живёт у родителя.
  */
 import React from 'react';
 import { Link } from 'react-router-dom';
 import { LinkIcon, MusicNoteIcon } from '@/components/Icons/Icons.tsx';
+import { DownloadTrackLink } from './DownloadTrackLink.tsx';
 import { PauseIcon, PlayIcon } from '@/components/TrackPlayer/PlayerIcons.tsx';
 import { trackCoverThumbUrl } from '@/api/music.api.ts';
 import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
@@ -21,6 +22,17 @@ interface TrackRowsProps {
     playing: boolean;
     /** Обложка альбома или плейлиста, если у записи своей нет. */
     fallbackCoverUrl?: string | null;
+    /**
+     * Подборка, чей кадр попадёт в MP3, если у записи нет своего.
+     * Совпадает с `fallbackCoverUrl`.
+     */
+    artworkFromId?: string | null;
+    /** Номер байтов обложки этой подборки. */
+    artworkCoverVersion?: number | null;
+    /** Название альбома для адреса скачивания. У плейлиста пусто. */
+    albumTitle?: string | null;
+    /** Считать строки дорожками альбома: номер с 1. */
+    numberTracks?: boolean;
     /** Открыть запись без старта. */
     onSelect: (id: string) => void;
     /** Слушать или поставить на паузу. */
@@ -37,11 +49,15 @@ export const TrackRows: React.FC<TrackRowsProps> = ({
     currentId,
     playing,
     fallbackCoverUrl,
+    artworkFromId = null,
+    artworkCoverVersion = null,
+    albumTitle = null,
+    numberTracks = false,
     onSelect,
     onPress,
 }) => (
     <ul className={css.list}>
-        {tracks.map((track) => {
+        {tracks.map((track, index) => {
             const current = track.id === currentId;
             const cover = track.hasCover ? trackCoverThumbUrl(track.id, track.coverVersion) : fallbackCoverUrl;
             return (
@@ -76,14 +92,28 @@ export const TrackRows: React.FC<TrackRowsProps> = ({
                             ? <PauseIcon className={css.rowIcon} />
                             : <PlayIcon className={css.rowIcon} />}
                     </button>
-                    <Link
-                        className={css.share}
-                        to={trackPublicPath(track.slug || track.id)}
-                        aria-label={`Ссылка на «${track.title}»`}
-                        title={`Ссылка на «${track.title}»`}
-                    >
-                        <LinkIcon className={css.shareGlyph} />
-                    </Link>
+                    <div className={css.rowActions}>
+                        <DownloadTrackLink
+                            id={track.id}
+                            title={track.title}
+                            credits={track.credits}
+                            audioVersion={track.audioVersion}
+                            coverVersion={track.coverVersion}
+                            albumTitle={albumTitle}
+                            trackNumber={numberTracks ? index + 1 : null}
+                            trackCount={numberTracks ? tracks.length : null}
+                            artworkFromId={track.hasCover ? null : artworkFromId}
+                            artworkCoverVersion={track.hasCover ? null : artworkCoverVersion}
+                        />
+                        <Link
+                            className={css.share}
+                            to={trackPublicPath(track.slug || track.id)}
+                            aria-label={`Ссылка на «${track.title}»`}
+                            title={`Ссылка на «${track.title}»`}
+                        >
+                            <LinkIcon className={css.shareGlyph} />
+                        </Link>
+                    </div>
                 </li>
             );
         })}

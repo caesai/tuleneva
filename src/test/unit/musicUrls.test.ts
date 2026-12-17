@@ -10,6 +10,7 @@ import {
     trackCoverDisplayUrl,
     trackCoverThumbUrl,
     trackCoverUrl,
+    trackDownloadUrl,
 } from '@/api/music.api.ts';
 
 describe('music media urls', () => {
@@ -29,5 +30,38 @@ describe('music media urls', () => {
         expect(trackCoverDisplayUrl('abc', null, 960)).toBe('/api/music/tracks/abc/display?v=0&w=960');
         expect(collectionCoverDisplayUrl('alb', -1, 1200)).toBe('/api/music/collections/alb/display?v=0&w=1200');
         expect(trackAudioUrl('abc', 1.5)).toBe('/api/music/tracks/abc/audio?v=0');
+    });
+
+    it('меняет адрес скачивания вместе с байтами, текстом и чужой обложкой', () => {
+        const track = {
+            id: 'abc',
+            title: 'Ночь',
+            credits: 'Анна',
+            audioVersion: 2,
+            coverVersion: 3,
+        };
+        const href = trackDownloadUrl(track);
+        expect(href).toContain('/api/music/tracks/abc/download?');
+        expect(href).toContain('v=2');
+        expect(href).toContain('c=3');
+        expect(href).toContain('m=');
+        expect(href).not.toContain('from=');
+        expect(trackDownloadUrl(track)).toBe(href);
+        expect(trackDownloadUrl({ ...track, title: 'День' })).not.toBe(href);
+        expect(trackDownloadUrl({ ...track, credits: 'Мария' })).not.toBe(href);
+        expect(trackDownloadUrl({ ...track, audioVersion: 4 })).toContain('v=4');
+        expect(trackDownloadUrl({ ...track, audioVersion: null, coverVersion: undefined })).toContain('v=0');
+        const withArt = trackDownloadUrl({
+            ...track,
+            artworkFromId: 'alb',
+            artworkCoverVersion: 5,
+            albumTitle: 'Север',
+            trackNumber: 2,
+            trackCount: 8,
+        });
+        expect(withArt).toContain('from=alb');
+        expect(withArt).toContain('fromv=5');
+        expect(withArt).not.toBe(href);
+        expect(trackDownloadUrl({ ...track, albumTitle: 'Юг' })).not.toBe(href);
     });
 });
