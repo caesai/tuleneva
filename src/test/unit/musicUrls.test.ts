@@ -6,6 +6,7 @@ import {
     collectionCoverDisplayUrl,
     collectionCoverThumbUrl,
     collectionCoverUrl,
+    collectionDownloadUrl,
     trackAudioUrl,
     trackCoverDisplayUrl,
     trackCoverThumbUrl,
@@ -63,5 +64,32 @@ describe('music media urls', () => {
         expect(withArt).toContain('fromv=5');
         expect(withArt).not.toBe(href);
         expect(trackDownloadUrl({ ...track, albumTitle: 'Юг' })).not.toBe(href);
+    });
+
+    it('собирает адрес ZIP альбома и меняет его вместе с составом', () => {
+        const album = {
+            id: 'alb',
+            title: 'Север',
+            coverVersion: 4,
+            tracks: [{
+                id: 'a',
+                title: 'Ночь',
+                credits: 'Анна',
+                audioVersion: 2,
+                coverVersion: 1,
+            }],
+        };
+        const href = collectionDownloadUrl(album);
+        expect(href).toContain('/api/music/collections/alb/download?');
+        expect(href).toContain('c=4');
+        expect(href).toContain('m=');
+        expect(href).not.toContain('from=');
+        expect(collectionDownloadUrl(album)).toBe(href);
+        expect(collectionDownloadUrl({ ...album, title: 'Юг' })).not.toBe(href);
+        expect(collectionDownloadUrl({
+            ...album,
+            tracks: [{ ...album.tracks[0], audioVersion: 5 }],
+        })).not.toBe(href);
+        expect(collectionDownloadUrl({ ...album, coverVersion: null })).toContain('c=0');
     });
 });

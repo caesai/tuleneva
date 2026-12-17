@@ -3,6 +3,7 @@
  * Байты в хранилище не переписываются: `/audio` остаётся потоком исходника.
  * Ответ не кэшируется, поэтому правка названия или обложки видна сразу.
  * Успешная отдача опубликованной записи пишет событие download и не роняет файл, если запись не удалась.
+ * Тот же сборщик тегов кормит ZIP альбома: байты одной записи не зависят от того, скачали её отдельно или в архиве.
  */
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
@@ -183,6 +184,74 @@ const coverFromCollection = async (
     return loadCover(storage, collection.coverKey);
 };
 
+/** Уже выбранный альбом, чтобы не искать его второй раз. */
+interface PrepareTrackDownloadOptions {
+    /** Роль зрителя. Пусто — как гость. */
+    role?: string | null;
+    /** Id подборки из `?from=`. Пустая строка — не подмешивать чужую обложку. */
+    fromId?: string;
+    /**
+     * Не искать альбом по записи, взять `album`.
+     * Архив альбома передаёт свою подборку и не смотрит на другие.
+     */
+    lookupAlbum?: boolean;
+    /** Альбом, если `lookupAlbum` выключен. */
+    album?: MusicCollectionDocument | null;
+}
+
+/** MP3 с ID3 и номер дорожки, который уже вписан в тег. */
+export interface PreparedTrackDownload {
+    /** Файл для отдачи или для записи во временный каталог архива. */
+    body: Buffer;
+    /** `2/10` или null, если альбом не виден. */
+    trackNumber: string | null;
+}
+
+/**
+ * Собирает MP3 с теми же ID3v2.3, что одиночное скачивание.
+ * Своя обложка, иначе кадр `?from=`, иначе обложка видимого альбома.
+ * @param storage Хранилище
+ * @param track Запись, которую зрителю уже можно отдать
+ * @param options Альбом и запасная обложка
+ * @returns Файл или null, если аудио нет в хранилище
+ */
+export const prepareTrackDownload = async (
+    storage: ObjectStorage,
+    track: MusicTrackDocument,
+    options: PrepareTrackDownloadOptions = {},
+): Promise<PreparedTrackDownload | null> => {
+    const audio = await readObjectBuffer(storage, track.audioKey);
+    if (!audio) {
+        return null;
+    }
+    const role = options.role;
+    const album = options.lookupAlbum === false
+        ? (options.album ?? null)
+        : await findAlbum(track._id);
+    const albumVisible = Boolean(album && canSee(album.status, role));
+    let cover: Id3Cover | null = null;
+    if (track.coverKey) {
+        cover = await loadCover(storage, track.coverKey);
+    }
+    if (!cover && options.fromId) {
+        cover = await coverFromCollection(storage, track, options.fromId, role);
+    }
+    if (!cover && albumVisible && album?.coverKey) {
+        cover = await loadCover(storage, album.coverKey);
+    }
+    const trackNumber = albumVisible && album ? await trackNumberLabel(album, track) : null;
+    return {
+        body: embedId3v2(audio, {
+            title: track.title,
+            artist: track.credits,
+            album: albumVisible ? album?.title : null,
+            trackNumber,
+            cover,
+        }),
+        trackNumber,
+    };
+};
+
 /**
  * @route GET /api/music/tracks/:id/download
  * @description MP3 с актуальными ID3v2: название, исполнитель, обложка, альбом и номер.
@@ -217,31 +286,15 @@ export const sendTrackDownload = async (
         return;
     }
     try {
-        const audio = await readObjectBuffer(storage, track.audioKey);
-        if (!audio) {
+        const prepared = await prepareTrackDownload(storage, track, {
+            role: req.dbUser?.role,
+            fromId: queryString(req.query.from),
+        });
+        if (!prepared) {
             res.status(404).json({ message: 'Файл не найден.' });
             return;
         }
-        const role = req.dbUser?.role;
-        const album = await findAlbum(track._id);
-        const albumVisible = Boolean(album && canSee(album.status, role));
-        let cover: Id3Cover | null = null;
-        if (track.coverKey) {
-            cover = await loadCover(storage, track.coverKey);
-        }
-        if (!cover) {
-            cover = await coverFromCollection(storage, track, queryString(req.query.from), role);
-        }
-        if (!cover && albumVisible && album?.coverKey) {
-            cover = await loadCover(storage, album.coverKey);
-        }
-        const body = embedId3v2(audio, {
-            title: track.title,
-            artist: track.credits,
-            album: albumVisible ? album?.title : null,
-            trackNumber: albumVisible && album ? await trackNumberLabel(album, track) : null,
-            cover,
-        });
+        const { body } = prepared;
         if (track.status === 'published') {
             await recordTrackDownload(String(track._id), req.dbUser?._id ?? null);
         }

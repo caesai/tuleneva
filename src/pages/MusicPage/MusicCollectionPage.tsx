@@ -2,7 +2,8 @@
  * @file Страница альбома или плейлиста: обложка, текст и плеер по порядку подборки.
  * Крупный кадр — лёгкий WebP. Плеер берёт тот же адрес, если обложка записи та же.
  * Конец записи включает следующую в этом порядке и останавливается на последней.
- * Назад и «Поделиться» живут в общей липкой шапке. «Скачать» — на каждой строке.
+ * Назад и «Поделиться» живут в общей липкой шапке. У альбома там же «Скачать альбом».
+ * «Скачать» одной записи — на каждой строке.
  * Прослушивание и шаринг пишут анонимную статистику с меткой источника.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -26,6 +27,7 @@ import { captureListenSource, type ListenTarget } from '@/music/listenStats.ts';
 import type { IMusicCollection } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
+import { DownloadAlbumLink } from './DownloadAlbumLink.tsx';
 import { SharePageButton } from './SharePageButton.tsx';
 import { TrackRows } from './TrackRows.tsx';
 import { useCanonicalMusicPath } from './useCanonicalMusicPath.ts';
@@ -183,15 +185,18 @@ export const MusicCollectionPage: React.FC = () => {
         <main className={css.shell}>
             <AppHeader title="Музыка" backTo="/music" backLabel="Вся музыка" holdTop>
                 {collection ? (
-                    <SharePageButton
-                        title={`${collection.title} — Тюленева 25`}
-                        url={toAbsoluteUrl(collectionPublicPath(
-                            collection.type,
-                            collection.slug || collection.id,
-                        ))}
-                        albumId={collection.type === 'album' ? collection.id : null}
-                        playlistId={collection.type === 'playlist' ? collection.id : null}
-                    />
+                    <>
+                        <DownloadAlbumLink collection={collection} />
+                        <SharePageButton
+                            title={`${collection.title} — Тюленева 25`}
+                            url={toAbsoluteUrl(collectionPublicPath(
+                                collection.type,
+                                collection.slug || collection.id,
+                            ))}
+                            albumId={collection.type === 'album' ? collection.id : null}
+                            playlistId={collection.type === 'playlist' ? collection.id : null}
+                        />
+                    </>
                 ) : null}
             </AppHeader>
             <div className={css.page}>

@@ -14,8 +14,12 @@ import {
 } from '../../music/id3';
 import { readApicFrame, readStoredId3v23, readUtf16Frame } from '../helpers/id3Layout';
 import {
+    albumTrackZipName,
+    asciiArchiveName,
     asciiDownloadName,
+    contentDispositionArchive,
     contentDispositionAttachment,
+    unicodeArchiveName,
     unicodeDownloadName,
 } from '../../../shared/musicDownload';
 
@@ -280,5 +284,19 @@ describe('contentDispositionAttachment', () => {
         expect(hostile.includes('\n')).toBe(false);
         expect(unicodeDownloadName('A/B "Ночь"\r\nX: y')).toBe('A B Ночь X y.mp3');
         expect(asciiDownloadName('A/B "Ночь"')).toBe('a-b-noch.mp3');
+    });
+
+    it('называет ZIP альбома и дорожки внутри без символов пути', () => {
+        const value = contentDispositionArchive('Север');
+        expect(value).toBe(
+            "attachment; filename=\"sever.zip\"; filename*=UTF-8''%D0%A1%D0%B5%D0%B2%D0%B5%D1%80.zip",
+        );
+        expect([...value].every((char) => char.charCodeAt(0) <= 0x7f)).toBe(true);
+        expect(unicodeArchiveName('Север')).toBe('Север.zip');
+        expect(asciiArchiveName('Север')).toBe('sever.zip');
+        expect(unicodeArchiveName('A/B "Север"\r\n')).toBe('A B Север.zip');
+        expect(albumTrackZipName(1, 'Ночь')).toBe('01 - Ночь.mp3');
+        expect(albumTrackZipName(2, 'A/B: День')).toBe('02 - A B День.mp3');
+        expect(albumTrackZipName(12, 'Тишина')).toBe('12 - Тишина.mp3');
     });
 });

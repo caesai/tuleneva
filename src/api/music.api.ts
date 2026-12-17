@@ -2,7 +2,8 @@
  * @file Каталог музыки, публикация и статистика прослушиваний и скачиваний.
  * Черновики и сводку пишет и читает admin и super_admin. События /music шлёт страница сама.
  * Крупный кадр страницы — /display, список — /thumb, шаринг и полный файл — /cover и og.jpg.
- * Скачивание — /download: сервер вписывает ID3 и отдаёт вложение.
+ * Скачивание записи — /tracks/:id/download: сервер вписывает ID3 и отдаёт вложение.
+ * Скачивание альбома — /collections/:id/download: ZIP с теми же тегами.
  */
 import type {
     IMusicCatalog,
@@ -16,7 +17,12 @@ import {
     COVER_PAGE_FALLBACK_WIDTH,
     type CoverPageWidth,
 } from '../../shared/coverPage.ts';
-import { trackDownloadSearch, type TrackDownloadQuery } from '../../shared/musicDownload.ts';
+import {
+    albumDownloadSearch,
+    trackDownloadSearch,
+    type AlbumDownloadQuery,
+    type TrackDownloadQuery,
+} from '../../shared/musicDownload.ts';
 
 /**
  * Заголовок Authorization без Content-Type, чтобы браузер сам выставил multipart.
@@ -116,6 +122,16 @@ export const trackDownloadUrl = (
     track: TrackDownloadQuery & { id: string },
 ): string => (
     `/api/music/tracks/${encodeURIComponent(track.id)}/download?${trackDownloadSearch(track)}`
+);
+
+/**
+ * URL ZIP опубликованного альбома. `c` и `m` меняются вместе с обложкой и составом,
+ * чтобы браузер не взял старый файл. Сервер query не читает и не кэширует ответ.
+ * @param album Карточка альбома и её записи
+ * @returns Путь
+ */
+export const collectionDownloadUrl = (album: AlbumDownloadQuery & { id: string }): string => (
+    `/api/music/collections/${encodeURIComponent(album.id)}/download?${albumDownloadSearch(album)}`
 );
 
 /**

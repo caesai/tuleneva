@@ -8,6 +8,7 @@ import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
 import headerCss from '@/components/AppHeader/AppHeader.module.css';
+import css from '@/pages/MusicPage/MusicPage.module.css';
 import { MusicCollectionPage } from '@/pages/MusicPage/MusicCollectionPage.tsx';
 import { MusicPage } from '@/pages/MusicPage/MusicPage.tsx';
 import { fetchCollection, fetchMusicCatalog, fetchPublishedTrack } from '@/api/music.api.ts';
@@ -306,6 +307,52 @@ describe('MusicPage', () => {
         }));
     });
 
+    it('даёт скачать опубликованный альбом и не показывает кнопку без записей', async () => {
+        vi.mocked(fetchCollection).mockResolvedValue({
+            id: 'alb',
+            slug: 'sever',
+            type: 'album',
+            title: 'Север',
+            description: null,
+            hasCover: false,
+            coverVersion: 3,
+            trackCount: 2,
+            publishedAt: '2026-11-01T00:00:00.000Z',
+            tracks: [
+                track('a', 'Ночь'),
+                { ...track('b', 'День'), audioVersion: 2, coverVersion: 4 },
+            ],
+        });
+        const user = userEvent.setup();
+        const view = renderMusic('/music/album/sever');
+        const link = await screen.findByRole('link', { name: 'Скачать альбом «Север»' });
+        expect(link).toHaveClass(css.shareButton);
+        expect(link).toHaveAttribute('download', 'Север.zip');
+        const href = link.getAttribute('href') ?? '';
+        expect(href).toContain('/api/music/collections/alb/download?');
+        expect(href).toContain('c=3');
+        expect(href).toContain('m=');
+        expect(href).not.toContain('from=');
+        await user.click(link);
+        expect(link).toHaveAttribute('href', href);
+        expect(screen.getByRole('button', { name: 'Поделиться' })).toBeInTheDocument();
+        view.unmount();
+
+        vi.mocked(fetchCollection).mockResolvedValue({
+            id: 'empty',
+            type: 'album',
+            title: 'Тишина',
+            description: null,
+            hasCover: false,
+            trackCount: 0,
+            publishedAt: '2026-11-01T00:00:00.000Z',
+            tracks: [],
+        });
+        renderMusic('/music/album/empty');
+        expect(await screen.findByText(/нет опубликованных записей/)).toBeInTheDocument();
+        expect(screen.queryByRole('link', { name: /Скачать альбом/ })).not.toBeInTheDocument();
+    });
+
     it('копирует ссылку альбома, если нет системного «Поделиться»', async () => {
         vi.mocked(fetchCollection).mockResolvedValue({
             id: 'alb',
@@ -384,6 +431,7 @@ describe('MusicPage', () => {
         renderMusic('/music/playlist/pl');
         expect(await screen.findByText('Плейлист')).toBeInTheDocument();
         expect(screen.getByRole('link', { name: 'Скачать «Ночь»' }).getAttribute('href')).not.toContain('from=');
+        expect(screen.queryByRole('link', { name: /Скачать альбом/ })).not.toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: 'Поделиться' }));
         expect(share).toHaveBeenCalledWith({
             title: 'Вечер — Тюленева 25',
