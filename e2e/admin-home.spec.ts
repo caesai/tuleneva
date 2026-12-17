@@ -135,6 +135,32 @@ const signIn = async (page: Page, role: 'admin' | 'super_admin' | 'user') => {
             await json({ collections: [] });
             return;
         }
+        if (path === '/api/contact' && route.request().method() === 'GET') {
+            const unread = role === 'super_admin' ? 2 : 0;
+            await json({
+                messages: role === 'super_admin' ? [{
+                    id: 'm1',
+                    message: 'Можно в субботу?',
+                    contact: null,
+                    read: false,
+                    createdAt: '2026-12-17T09:00:00.000Z',
+                }] : [],
+                unreadCount: unread,
+            });
+            return;
+        }
+        if (path === '/api/contact/m1/read' && route.request().method() === 'PATCH') {
+            await json({
+                message: {
+                    id: 'm1',
+                    message: 'Можно в субботу?',
+                    contact: null,
+                    read: true,
+                    createdAt: '2026-12-17T09:00:00.000Z',
+                },
+            });
+            return;
+        }
         if (path === '/api/music/admin/stats') {
             const url = new URL(route.request().url());
             const period = url.searchParams.get('period') ?? '7d';
@@ -155,6 +181,7 @@ test('админ открывает участников, аренду, брон
     await expect(page.getByRole('link', { name: /Брони/ })).toBeVisible();
     await expect(page.getByRole('link', { name: /Музыка/ })).toBeVisible();
     await expect(page.getByRole('link', { name: /Статистика/ })).toBeVisible();
+    await expect(page.getByRole('link', { name: /Сообщения/ })).toHaveCount(0);
 
     await page.getByRole('link', { name: /Участники/ }).click();
     await expect(page.getByRole('heading', { name: 'Управление пользователями' })).toBeVisible();
@@ -192,6 +219,7 @@ test('супер-админ открывает музыку из плитки', 
     await page.goto('/admin');
     const music = page.getByRole('link', { name: /Музыка/ });
     await expect(music).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('link', { name: /Сообщения/ })).toContainText('2');
     await music.click();
     await expect(page.getByRole('heading', { name: 'Музыка' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Статистика' })).toHaveAttribute('href', '/admin/stats');
@@ -201,7 +229,7 @@ test('супер-админ открывает музыку из плитки', 
 
 test('участник не открывает админку', async ({ page }) => {
     await signIn(page, 'user');
-    for (const path of ['/admin', '/admin/users', '/admin/rent', '/admin/bookings', '/admin/music', '/admin/stats']) {
+    for (const path of ['/admin', '/admin/users', '/admin/rent', '/admin/bookings', '/admin/music', '/admin/stats', '/admin/messages']) {
         await page.goto(path);
         await expect(page.getByRole('img', { name: 'Tuleneva 25' })).toBeVisible({ timeout: 20_000 });
         await expect(page.getByRole('link', { name: 'Музыка' })).toHaveAttribute('href', '/music');
@@ -256,6 +284,20 @@ test('прямые адреса разделов по-прежнему откр�
     await expect(page.getByRole('heading', { name: 'Музыка' })).toBeVisible();
     await page.goto('/admin/stats');
     await expect(page.getByRole('heading', { name: 'Статистика' })).toBeVisible();
+    await page.goto('/admin/messages');
+    await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Сообщения' })).toHaveCount(0);
     await page.goto('/admin');
     await expect(page.getByRole('heading', { name: 'Админ-панель' })).toBeVisible();
+});
+
+test('супер-админ читает письмо с главной', async ({ page }) => {
+    await signIn(page, 'super_admin');
+    await page.goto('/admin/messages');
+    await expect(page.getByRole('heading', { name: 'Сообщения' })).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText('Можно в субботу?')).toBeVisible();
+    await expect(page.getByText('Новое')).toBeVisible();
+    await page.getByRole('button', { name: 'Отметить прочитанным' }).click();
+    await expect(page.getByText('Новое')).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Отметить непрочитанным' })).toBeVisible();
 });

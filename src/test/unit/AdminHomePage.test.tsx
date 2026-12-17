@@ -1,12 +1,35 @@
 /**
  * @file Главная админки показывает разделы, которые открыты admin и super_admin.
+ * Письма с главной — только у super_admin.
  */
-import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { AdminHomePage } from '@/pages/AdminHomePage/AdminHomePage.tsx';
 
+const mockUseAuth = vi.hoisted(() => vi.fn());
+const listMessages = vi.hoisted(() => vi.fn());
+
+vi.mock('@/hooks/useAuth.ts', () => ({
+    useAuth: () => mockUseAuth(),
+}));
+
+vi.mock('@/api/contact.api.ts', async () => {
+    const actual = await vi.importActual<typeof import('@/api/contact.api.ts')>('@/api/contact.api.ts');
+    return {
+        ...actual,
+        APIListContactMessages: (...args: unknown[]) => listMessages(...args),
+    };
+});
+
 describe('AdminHomePage', () => {
+    beforeEach(() => {
+        listMessages.mockReset();
+        mockUseAuth.mockReturnValue({
+            capabilities: { isAdmin: true, isSuperAdmin: false },
+        });
+    });
+
     it('показывает участников, аренду, брони, музыку и статистику', () => {
         render(
             <MemoryRouter>
@@ -30,5 +53,27 @@ describe('AdminHomePage', () => {
         expect(music.querySelector('svg')).not.toBeNull();
         expect(stats.querySelector('svg')).not.toBeNull();
         expect(screen.getByRole('link', { name: 'К расписанию' })).toHaveAttribute('href', '/app');
+        expect(screen.queryByRole('link', { name: /Сообщения/ })).not.toBeInTheDocument();
+        expect(listMessages).not.toHaveBeenCalled();
+    });
+
+    it('показывает super_admin число непрочитанных писем', async () => {
+        mockUseAuth.mockReturnValue({
+            capabilities: { isAdmin: true, isSuperAdmin: true },
+        });
+        listMessages.mockResolvedValue({
+            ok: true,
+            json: async () => ({ messages: [], unreadCount: 2 }),
+        });
+        render(
+            <MemoryRouter>
+                <AdminHomePage />
+            </MemoryRouter>,
+        );
+
+        const messages = await screen.findByRole('link', { name: /Сообщения/ });
+        expect(messages).toHaveAttribute('href', '/admin/messages');
+        expect(within(messages).getByText('2')).toBeInTheDocument();
+        expect(messages.querySelector('svg')).not.toBeNull();
     });
 });

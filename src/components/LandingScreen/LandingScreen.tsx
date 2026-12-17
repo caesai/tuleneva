@@ -1,10 +1,11 @@
 /**
- * @file Главный экран: логотип по центру, три значка на орбите.
+ * @file Главный экран: логотип по центру, значки на орбите и письмо студии.
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader } from '@/components/Loader/Loader.tsx';
-import { MusicNoteIcon, VkIcon, YouTubeIcon } from '@/components/Icons/Icons.tsx';
+import { ContactMessageDialog } from '@/components/ContactMessageDialog/ContactMessageDialog.tsx';
+import { MailIcon, MusicNoteIcon, VkIcon, YouTubeIcon } from '@/components/Icons/Icons.tsx';
 import { SOCIAL_LINKS } from '@/config/socialLinks.ts';
 import { LANDING_PAGE_META } from '@/config/siteMeta.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
@@ -19,7 +20,7 @@ interface OrbitLink {
 }
 
 /**
- * Три одинаковых значка через 120°: нота сверху, затем ВК и YouTube.
+ * Нота сверху, ВК справа, YouTube слева. Конверт — отдельная кнопка снизу.
  * @returns Ссылки орбиты
  */
 const orbitLinks = (): OrbitLink[] => {
@@ -33,11 +34,11 @@ const orbitLinks = (): OrbitLink[] => {
     }
     return [
         { href: '/music', label: 'Музыка', angle: 0, icon: <MusicNoteIcon className={css.orbitIcon} /> },
-        { href: vk.href, label: vk.label, angle: 120, external: true, icon: <VkIcon className={css.orbitIcon} /> },
+        { href: vk.href, label: vk.label, angle: 90, external: true, icon: <VkIcon className={css.orbitIcon} /> },
         {
             href: youtube.href,
             label: youtube.label,
-            angle: 240,
+            angle: 270,
             external: true,
             icon: <YouTubeIcon className={css.orbitIcon} />,
         },
@@ -49,6 +50,7 @@ const orbitLinks = (): OrbitLink[] => {
  * @returns Экран
  */
 export const LandingScreen: React.FC = () => {
+    const [isContactOpen, setIsContactOpen] = useState(false);
     usePageMeta(LANDING_PAGE_META);
 
     useEffect(() => {
@@ -70,44 +72,59 @@ export const LandingScreen: React.FC = () => {
     }, []);
 
     return (
-        <div className={css.screen}>
-            <div className={css.hero}>
-                <Loader fullScreen={false} logoClassName={css.heroLogo} />
-                <nav className={css.orbit} aria-label="Ссылки студии">
-                    {orbitLinks().map((item) => {
-                        const style = { '--angle': `${item.angle}deg` } as React.CSSProperties;
-                        const face = <span className={css.orbitFace}>{item.icon}</span>;
-                        if (item.external) {
+        <>
+            <div className={css.screen}>
+                <div className={css.hero}>
+                    <Loader fullScreen={false} logoClassName={css.heroLogo} />
+                    <nav className={css.orbit} aria-label="Ссылки студии">
+                        {orbitLinks().map((item) => {
+                            const style = { '--angle': `${item.angle}deg` } as React.CSSProperties;
+                            const face = <span className={css.orbitFace}>{item.icon}</span>;
+                            if (item.external) {
+                                return (
+                                    <a
+                                        key={item.label}
+                                        className={css.orbitSlot}
+                                        href={item.href}
+                                        aria-label={item.label}
+                                        title={item.label}
+                                        style={style}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                    >
+                                        {face}
+                                    </a>
+                                );
+                            }
                             return (
-                                <a
+                                <Link
                                     key={item.label}
                                     className={css.orbitSlot}
-                                    href={item.href}
+                                    to={item.href}
                                     aria-label={item.label}
                                     title={item.label}
                                     style={style}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
                                 >
                                     {face}
-                                </a>
+                                </Link>
                             );
-                        }
-                        return (
-                            <Link
-                                key={item.label}
-                                className={css.orbitSlot}
-                                to={item.href}
-                                aria-label={item.label}
-                                title={item.label}
-                                style={style}
-                            >
-                                {face}
-                            </Link>
-                        );
-                    })}
-                </nav>
+                        })}
+                        <button
+                            type="button"
+                            className={css.orbitSlot}
+                            aria-label="Написать"
+                            title="Написать"
+                            style={{ '--angle': '180deg' } as React.CSSProperties}
+                            onClick={() => setIsContactOpen(true)}
+                        >
+                            <span className={css.orbitFace}>
+                                <MailIcon className={css.orbitIcon} />
+                            </span>
+                        </button>
+                    </nav>
+                </div>
             </div>
-        </div>
+            <ContactMessageDialog isOpen={isContactOpen} onClose={() => setIsContactOpen(false)} />
+        </>
     );
 };

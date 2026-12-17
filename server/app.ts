@@ -44,6 +44,7 @@ import { isStealthMode } from './config/stealthMode';
 import { resolveTrustProxy } from './config/trustProxy';
 import { createPresetRateLimiter } from './auth/rateLimit';
 import { createCalendarAccess } from './auth/calendarAccess';
+import { createContactRouter } from './contact/contactRoutes';
 
 /**
  * Запускает Telegram-уведомление после уже отправленного ответа.
@@ -68,6 +69,7 @@ const notifyAfterResponse = (afterResponse) => {
  * @param {string} [options.webAppBaseUrl]
  * @param {Function} [options.notifyAdmins]
  * @param {Function} [options.notifyUser] - Отправка сообщения пользователю (с таймаутом)
+ * @param {Function} [options.notifyOwner] - Best-effort пинг super_admin о письме с главной. true, если дошло
  * @param {Function} [options.broadcastUpdate]
  * @param {Function|null} [options.sendMail] - Отправка писем; по умолчанию SMTP из env
  * @param {import('telegraf').Telegraf|null} [options.telegramBot] - Бот для webhook
@@ -84,6 +86,7 @@ const createApp = ({
     webAppBaseUrl = 'https://tuleneva25.ru',
     notifyAdmins = async (..._args: any[]) => {},
     notifyUser = async (..._args: any[]) => {},
+    notifyOwner = async () => false,
     broadcastUpdate = (..._args: any[]) => {},
     sendMail = undefined,
     telegramBot = null,
@@ -241,6 +244,20 @@ app.use('/api/rent', createRentRouter({
 app.use('/api/bookings', createBookingStatsRouter({
     authenticateToken,
     verifyUserExists,
+}));
+
+/**
+ * Письма с главной. Гость пишет без JWT. Ящик — только super_admin.
+ * Пинг в Telegram не задерживает ответ.
+ * @route POST /api/contact
+ * @route GET /api/contact
+ * @route PATCH /api/contact/:id/read
+ * @route DELETE /api/contact/:id
+ */
+app.use('/api/contact', createContactRouter({
+    authenticateToken,
+    verifyUserExists,
+    notifyOwner,
 }));
 
 registerMusicHtmlRoutes(app, {

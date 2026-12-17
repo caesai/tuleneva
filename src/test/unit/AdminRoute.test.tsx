@@ -90,4 +90,54 @@ describe('AdminRoute', () => {
 
         expect(screen.queryByText('Secret admin')).not.toBeInTheDocument();
     });
+
+    it('уводит обычного admin с ящика писем на /admin', () => {
+        mockUseAuth.mockReturnValue({
+            authStatus: 'authenticated',
+            capabilities: { isAdmin: true, isSuperAdmin: false },
+        });
+
+        render(
+            <MemoryRouter initialEntries={['/admin/messages']}>
+                <Routes>
+                    <Route
+                        path="/admin/messages"
+                        element={
+                            <AdminRoute superAdminOnly>
+                                <div>Inbox</div>
+                            </AdminRoute>
+                        }
+                    />
+                    <Route path="/admin" element={<div>Admin home</div>} />
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('Admin home')).toBeInTheDocument();
+        expect(screen.queryByText('Inbox')).not.toBeInTheDocument();
+    });
+
+    it('показывает ящик писем super_admin', () => {
+        mockUseAuth.mockReturnValue({
+            authStatus: 'authenticated',
+            capabilities: { isAdmin: true, isSuperAdmin: true },
+        });
+
+        render(
+            <MemoryRouter initialEntries={['/admin/messages']}>
+                <Routes>
+                    <Route
+                        path="/admin/messages"
+                        element={
+                            <AdminRoute superAdminOnly>
+                                <div>Inbox</div>
+                            </AdminRoute>
+                        }
+                    />
+                </Routes>
+            </MemoryRouter>,
+        );
+
+        expect(screen.getByText('Inbox')).toBeInTheDocument();
+    });
 });

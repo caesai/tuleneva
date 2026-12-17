@@ -1,0 +1,110 @@
+/**
+ * @file Письма с главной. Отправка публичная, ящик — только super_admin.
+ * В ответах гостю нет контактов владельца.
+ */
+import { DEV_URL, getAuthHeaders } from '@/api/base.api.ts';
+import type { ContactListResponse, ContactMessageView } from '../../shared/contactMessage.ts';
+
+/** Тело POST /api/contact. `website` — ловушка, человек её не заполняет. */
+export interface ContactCreateBody {
+    message: string;
+    contact?: string;
+    website?: string;
+}
+
+/**
+ * Текст ошибки из JSON `{ message }` либо запасная фраза.
+ * @param response Ответ, который уже не ok
+ * @param fallback Фраза, если тела нет
+ * @returns Строка для экрана
+ */
+export const readContactError = async (
+    response: Response,
+    fallback: string,
+): Promise<string> => {
+    try {
+        const data = await response.json() as { message?: string };
+        return data.message || fallback;
+    } catch {
+        return fallback;
+    }
+};
+
+/**
+ * Отправляет письмо без входа.
+ * @param body Текст, необязательный контакт и ловушка
+ * @returns Ответ POST /api/contact. 201 `{ ok: true }`, 400 или 429 `{ message }`
+ */
+export const APIPostContact = (body: ContactCreateBody): Promise<Response> => (
+    fetch(`${DEV_URL}/contact`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+    })
+);
+
+/**
+ * Список писем для super_admin.
+ * @returns Ответ GET /api/contact. 401 без сессии, 403 не super_admin
+ */
+export const APIListContactMessages = (): Promise<Response> => (
+    fetch(`${DEV_URL}/contact`, {
+        method: 'GET',
+        headers: getAuthHeaders(),
+    })
+);
+
+/**
+ * Читает список. Пустое или битое тело не становится ящиком.
+ * @param response Успешный ответ
+ * @returns Письма и число непрочитанных
+ */
+export const readContactList = async (response: Response): Promise<ContactListResponse> => {
+    const data = await response.json() as Partial<ContactListResponse>;
+    if (!data || !Array.isArray(data.messages) || typeof data.unreadCount !== 'number') {
+        throw new Error('bad contact list');
+    }
+    return {
+        messages: data.messages,
+        unreadCount: data.unreadCount,
+    };
+};
+
+/**
+ * Помечает письмо прочитанным или нет.
+ * @param id Id письма
+ * @param read Новое значение
+ * @returns Ответ PATCH /api/contact/:id/read
+ */
+export const APISetContactRead = (id: string, read: boolean): Promise<Response> => (
+    fetch(`${DEV_URL}/contact/${id}/read`, {
+        method: 'PATCH',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ read }),
+    })
+);
+
+/**
+ * Удаляет письмо.
+ * @param id Id письма
+ * @returns Ответ DELETE /api/contact/:id. Успех — 204
+ */
+export const APIDeleteContactMessage = (id: string): Promise<Response> => (
+    fetch(`${DEV_URL}/contact/${id}`, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+    })
+);
+
+/**
+ * Достаёт обновлённое письмо из ответа PATCH.
+ * @param response Успешный ответ
+ * @returns Письмо
+ */
+export const readContactMessage = async (response: Response): Promise<ContactMessageView> => {
+    const data = await response.json() as { message?: ContactMessageView };
+    if (!data?.message?.id) {
+        throw new Error('bad contact message');
+    }
+    return data.message;
+};

@@ -1,0 +1,225 @@
+/**
+ * @file Письма с главной: публичная отправка и ящик super_admin.
+ * Сначала MongoDB. Telegram после ответа и не меняет статус HTTP.
+ */
+import express, { type RequestHandler, type Response } from 'express';
+import mongoose from 'mongoose';
+import ContactMessage from '../models/ContactMessage';
+import type { ContactMessageView } from '../../shared/contactMessage';
+import { createPresetRateLimiter } from '../auth/rateLimit';
+import { requireSuperAdmin } from '../auth/requireSuperAdmin';
+import { formatNotifyError } from '../notifications/telegramNotify';
+import { formatContactPing } from './notifyOwner';
+import { parseContactBody } from './validateContact';
+
+interface ContactRouterOptions {
+    /** JWT обязателен на админских маршрутах. */
+    authenticateToken: RequestHandler;
+    /** Пользователь есть в базе. */
+    verifyUserExists: RequestHandler;
+    /**
+     * Пинг владельцу. true — хотя бы одна доставка прошла.
+     * По умолчанию ничего не шлёт.
+     */
+    notifyOwner?: (text: string) => Promise<boolean>;
+}
+
+/**
+ * Пишет письмо так, как его видит админка.
+ * @param doc Документ Mongo
+ * @returns Поля без флага Telegram
+ */
+const toView = (doc: {
+    _id: unknown;
+    message: string;
+    contact?: string | null;
+    read: boolean;
+    createdAt?: Date;
+}): ContactMessageView => ({
+    id: String(doc._id),
+    message: doc.message,
+    contact: doc.contact ? doc.contact : null,
+    read: Boolean(doc.read),
+    createdAt: doc.createdAt ? doc.createdAt.toISOString() : new Date(0).toISOString(),
+});
+
+/**
+ * Express 5 отдаёт param строкой или массивом.
+ * @param value Параметр маршрута
+ * @returns Одна строка
+ */
+const routeParam = (value: string | string[] | undefined): string => {
+    if (Array.isArray(value)) {
+        return value[0] ?? '';
+    }
+    return value ?? '';
+};
+
+/**
+ * 500 без текста исключения.
+ * @param res Ответ
+ * @param err Пойманная ошибка
+ * @param fallback Фраза для клиента
+ */
+const sendContactError = (res: Response, err: unknown, fallback: string): void => {
+    console.error('Contact route failed:', formatNotifyError(err));
+    if (!res.headersSent) {
+        res.status(500).json({ message: fallback });
+    }
+};
+
+/**
+ * Ставит пинг в фон и помечает telegramNotified только после доставки.
+ * Ответ HTTP этот промис не ждёт.
+ * @param id Сохранённое письмо
+ * @param text Текст пинга
+ * @param notifyOwner Отправка
+ */
+const queueOwnerPing = (
+    id: mongoose.Types.ObjectId,
+    text: string,
+    notifyOwner: (text: string) => Promise<boolean>,
+): void => {
+    void Promise.resolve()
+        .then(() => notifyOwner(text))
+        .then(async (delivered) => {
+            if (!delivered) {
+                return;
+            }
+            await ContactMessage.updateOne({ _id: id }, { $set: { telegramNotified: true } });
+        })
+        .catch((err) => {
+            console.error('Contact telegram ping failed:', formatNotifyError(err));
+        });
+};
+
+/**
+ * Маршруты /api/contact.
+ * @param options Middleware приложения и пинг владельцу
+ * @returns Router
+ */
+export const createContactRouter = ({
+    authenticateToken,
+    verifyUserExists,
+    notifyOwner = async () => false,
+}: ContactRouterOptions) => {
+    const router = express.Router();
+    const contactLimit = createPresetRateLimiter('contact');
+    const owner = [authenticateToken, verifyUserExists, requireSuperAdmin];
+
+    /**
+     * @route POST /api/contact
+     * @description Письмо гостя. Ловушка `website` отвечает 201 и ничего не пишет.
+     * Лимит по IP. Сохранение в MongoDB не зависит от Telegram.
+     * @access публично
+     * @returns {{ ok: true }}
+     */
+    router.post('/', contactLimit, async (req, res) => {
+        const parsed = parseContactBody(req.body);
+        if (!parsed.ok) {
+            res.status(400).json({ message: parsed.message });
+            return;
+        }
+        if (parsed.honeypot) {
+            res.status(201).json({ ok: true });
+            return;
+        }
+        try {
+            const saved = await ContactMessage.create({
+                message: parsed.draft.message,
+                ...(parsed.draft.contact ? { contact: parsed.draft.contact } : {}),
+            });
+            queueOwnerPing(
+                saved._id,
+                formatContactPing(parsed.draft.message, parsed.draft.contact),
+                notifyOwner,
+            );
+            res.status(201).json({ ok: true });
+        } catch (err) {
+            sendContactError(res, err, 'Не удалось отправить сообщение');
+        }
+    });
+
+    /**
+     * @route GET /api/contact
+     * @description Письма, новые сверху, и число непрочитанных.
+     * @access super_admin
+     * @returns Список и unreadCount
+     */
+    router.get('/', ...owner, async (_req, res) => {
+        try {
+            const [docs, unreadCount] = await Promise.all([
+                ContactMessage.find().sort({ createdAt: -1, _id: -1 }),
+                ContactMessage.countDocuments({ read: false }),
+            ]);
+            res.set('Cache-Control', 'no-store');
+            res.json({
+                messages: docs.map(toView),
+                unreadCount,
+            });
+        } catch (err) {
+            sendContactError(res, err, 'Не удалось загрузить сообщения');
+        }
+    });
+
+    /**
+     * @route PATCH /api/contact/:id/read
+     * @description Пометить письмо прочитанным или непрочитанным.
+     * @access super_admin
+     * @param req.params.id ObjectId
+     * @param req.body.read boolean
+     * @returns Обновлённое письмо
+     */
+    router.patch('/:id/read', ...owner, async (req, res) => {
+        const id = routeParam(req.params.id);
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            res.status(404).json({ message: 'Сообщение не найдено' });
+            return;
+        }
+        if (typeof req.body?.read !== 'boolean') {
+            res.status(400).json({ message: 'Укажите read: true или false' });
+            return;
+        }
+        try {
+            const doc = await ContactMessage.findByIdAndUpdate(
+                id,
+                { $set: { read: req.body.read } },
+                { new: true },
+            );
+            if (!doc) {
+                res.status(404).json({ message: 'Сообщение не найдено' });
+                return;
+            }
+            res.json({ message: toView(doc) });
+        } catch (err) {
+            sendContactError(res, err, 'Не удалось обновить сообщение');
+        }
+    });
+
+    /**
+     * @route DELETE /api/contact/:id
+     * @description Удаляет письмо.
+     * @access super_admin
+     * @param req.params.id ObjectId
+     * @returns 204
+     */
+    router.delete('/:id', ...owner, async (req, res) => {
+        const id = routeParam(req.params.id);
+        if (!mongoose.Types.ObjectId.isValid(id)) {
+            res.status(404).json({ message: 'Сообщение не найдено' });
+            return;
+        }
+        try {
+            const doc = await ContactMessage.findByIdAndDelete(id);
+            if (!doc) {
+                res.status(404).json({ message: 'Сообщение не найдено' });
+                return;
+            }
+            res.sendStatus(204);
+        } catch (err) {
+            sendContactError(res, err, 'Не удалось удалить сообщение');
+        }
+    });
+
+    return router;
+};
