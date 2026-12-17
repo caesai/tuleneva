@@ -45,6 +45,7 @@ import { resolveTrustProxy } from './config/trustProxy';
 import { createPresetRateLimiter } from './auth/rateLimit';
 import { createCalendarAccess } from './auth/calendarAccess';
 import { createContactRouter } from './contact/contactRoutes';
+import { caughtLog, caughtMessage } from './caughtError';
 
 /**
  * Запускает Telegram-уведомление после уже отправленного ответа.
@@ -57,7 +58,7 @@ const notifyAfterResponse = (afterResponse: (() => Promise<unknown>) | undefined
     try {
         safeNotify(afterResponse());
     } catch (err) {
-        console.error('Background telegram notify failed:', err?.message || err);
+        console.error('Background telegram notify failed:', caughtLog(err));
     }
 };
 
@@ -355,7 +356,7 @@ app.get('/api/users', authenticateToken, verifyUserExists, requireAdmin, async (
             bandName: bands.get(String(u._id)) ?? null,
         })));
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        res.status(500).json({ message: caughtMessage(err) });
     }
 });
 
@@ -409,7 +410,7 @@ app.put('/api/users/:id/role', authenticateToken, verifyUserExists, async (req, 
                 toRole: role,
             });
         } catch (logErr) {
-            console.error('Role change log failed:', logErr?.message || logErr);
+            console.error('Role change log failed:', caughtLog(logErr));
         }
 
         res.json(toPublicUser(user));
@@ -430,7 +431,7 @@ app.put('/api/users/:id/role', authenticateToken, verifyUserExists, async (req, 
             );
         }
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        res.status(500).json({ message: caughtMessage(err) });
     }
 });
 
@@ -468,7 +469,7 @@ app.get('/api/users/:id/role-log', authenticateToken, verifyUserExists, async (r
             })),
         });
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        res.status(500).json({ message: caughtMessage(err) });
     }
 });
 
@@ -569,7 +570,7 @@ app.delete('/api/users/:id', authenticateToken, verifyUserExists, async (req, re
         res.json({ message: 'User deleted successfully.' });
         broadcastUpdate('users_update', { reason: 'user_deleted' });
     } catch (err) {
-        res.status(500).json({ message: err.message });
+        res.status(500).json({ message: caughtMessage(err) });
     }
 });
 

@@ -60,6 +60,30 @@ const albumTempDirs = async (): Promise<string[]> => {
 };
 
 /**
+ * Ждёт, пока каталоги сборки совпадут со снимком.
+ * Конец ответа иногда приходит на тик раньше, чем `finally` заканчивает `fs.rm`.
+ * Если каталог правда остался, проверка падает и показывает его имя.
+ * @param expected Снимок `albumTempDirs` до запроса
+ */
+const expectAlbumTempDirs = async (expected: string[]): Promise<void> => {
+    const stepMs = 20;
+    const attempts = 50;
+    const sorted = (names: string[]): string[] => [...names].sort();
+    const wanted = sorted(expected);
+    let current = sorted(await albumTempDirs());
+    const same = (names: string[]): boolean => (
+        names.length === wanted.length && names.every((name, index) => name === wanted[index])
+    );
+    for (let attempt = 0; attempt < attempts && !same(current); attempt += 1) {
+        await new Promise((resolve) => {
+            setTimeout(resolve, stepMs);
+        });
+        current = sorted(await albumTempDirs());
+    }
+    expect(current).toEqual(wanted);
+};
+
+/**
  * Ждёт условие. Нужно, чтобы параллельный запрос застал занятый слот.
  * @param ready Уже можно продолжать
  */
@@ -337,7 +361,7 @@ describe('album zip download', () => {
         expect(downloads.get(nightId)).toBe(docs.filter((doc) => doc.trackId === nightId).length);
         expect(downloads.get(dayId)).toBe(docs.filter((doc) => doc.trackId === dayId).length);
         expect(downloads.has(draftId)).toBe(false);
-        expect(await albumTempDirs()).toEqual(before);
+        await expectAlbumTempDirs(before);
     });
 
     it('не отдаёт черновик, плейлист и альбом без опубликованных записей', async () => {
@@ -430,7 +454,7 @@ describe('album zip download', () => {
         expect(none.status).toBe(404);
         expect(none.body.message).toBe('В альбоме нет записей для скачивания.');
         expect(await MusicEvent.countDocuments({ type: 'download', trackId: nightId })).toBe(0);
-        expect(await albumTempDirs()).toEqual(before);
+        await expectAlbumTempDirs(before);
     });
 
     it('без хранилища отвечает 503 и не пишет событие', async () => {
@@ -471,7 +495,7 @@ describe('album zip download', () => {
         expect(failed.status).toBe(500);
         expect(failed.body.message).toBe('Не удалось собрать архив.');
         expect(await MusicEvent.countDocuments({ type: 'download' })).toBe(0);
-        expect(await albumTempDirs()).toEqual(before);
+        await expectAlbumTempDirs(before);
     });
 
     it('не собирает второй архив, пока первый ещё читает файлы', async () => {
@@ -489,7 +513,7 @@ describe('album zip download', () => {
             blocking.release();
             const done = await first;
             expect(done.status).toBe(200);
-            await waitFor(async () => (await albumTempDirs()).length === before.length);
+            await expectAlbumTempDirs(before);
         } finally {
             blocking.release();
             await first;
@@ -521,7 +545,7 @@ describe('album zip download', () => {
                 setTimeout(resolve, 30);
             });
             blocking.release();
-            await waitFor(async () => (await albumTempDirs()).length === before.length);
+            await expectAlbumTempDirs(before);
             expect(await MusicEvent.countDocuments({ type: 'download' })).toBe(0);
         } finally {
             blocking.release();
