@@ -7,6 +7,7 @@ import { MongoMemoryServer } from 'mongodb-memory-server';
 import jwt from 'jsonwebtoken';
 import { createApp } from '../../app';
 import User, { type UserDocument } from '../../models/User';
+import { createMongoMemoryServerWithRetry } from './mongoMemoryServer';
 
 const JWT_SECRET = 'test-secret';
 const BOT_TOKEN = 'test-bot-token';
@@ -24,10 +25,11 @@ let mongoServer: MongoMemoryServer | undefined;
 
 /**
  * Поднимает MongoMemoryServer и подключает mongoose.
+ * При гонке портов параллельных воркеров Vitest повторяет create.
  * @returns Promise завершения connect
  */
 const connectTestDb = async () => {
-    mongoServer = await MongoMemoryServer.create();
+    mongoServer = await createMongoMemoryServerWithRetry();
     const uri = mongoServer.getUri();
     await mongoose.connect(uri);
 };
