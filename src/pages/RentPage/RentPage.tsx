@@ -4,8 +4,8 @@
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
-import { APIGetMyRent, readRentError } from '@/api/rent.api.ts';
-import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
+import { APIGetMyRent } from '@/api/rent.api.ts';
+import { requestJson } from '@/api/requestJson.ts';
 import { useAuth } from '@/hooks/useAuth.ts';
 import ui from '@/theme/ui.module.css';
 import css from './RentPage.module.css';
@@ -76,12 +76,19 @@ export const RentPage: React.FC = () => {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const response = await retryOnceIfUnauthorized(() => APIGetMyRent());
-            if (!response.ok) {
-                setError(await readRentError(response, 'Не удалось открыть аренду'));
+            const result = await requestJson<RentMeResponse>(
+                () => APIGetMyRent(),
+                'Не удалось открыть аренду',
+                { retryUnauthorized: true },
+            );
+            if (!result.ok) {
+                if (result.cause !== undefined) {
+                    console.error(result.cause);
+                }
+                setError(result.error);
                 return;
             }
-            setLedger(await response.json() as RentMeResponse);
+            setLedger(result.data);
             setError(null);
         } catch (err) {
             console.error(err);

@@ -15,9 +15,8 @@ import {
     APIRemoveRentContributor,
     APIResetRentLedger,
     APIUpdateRentGoal,
-    readRentError,
 } from '@/api/rent.api.ts';
-import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
+import { requestJson } from '@/api/requestJson.ts';
 import type { IUser } from '@/types/user.types.ts';
 import {
     RENT_MAX_RUBLES,
@@ -196,17 +195,31 @@ export const useRentLedgerAdmin = (): IUseRentLedgerAdminResult => {
     const load = useCallback(async () => {
         setLoading(true);
         try {
-            const [ledgerResponse, usersResponse] = await Promise.all([
-                retryOnceIfUnauthorized(() => APIGetRentAdmin()),
-                retryOnceIfUnauthorized(() => APIGetUsers()),
+            const [ledgerResult, usersResult] = await Promise.all([
+                requestJson<RentAdminResponse>(
+                    () => APIGetRentAdmin(),
+                    'Не удалось открыть аренду',
+                    { retryUnauthorized: true },
+                ),
+                requestJson<IUser[]>(
+                    () => APIGetUsers(),
+                    'Не удалось открыть аренду',
+                    { retryUnauthorized: true },
+                ),
             ]);
-            if (!ledgerResponse.ok) {
-                setError(await readRentError(ledgerResponse, 'Не удалось открыть аренду'));
+            const networkCause = ledgerResult.cause ?? usersResult.cause;
+            if (networkCause !== undefined) {
+                console.error(networkCause);
+                setError('Не удалось открыть аренду');
                 return;
             }
-            setLedger(await ledgerResponse.json() as RentAdminResponse);
-            if (usersResponse.ok) {
-                setUsers(await usersResponse.json() as IUser[]);
+            if (!ledgerResult.ok) {
+                setError(ledgerResult.error);
+                return;
+            }
+            setLedger(ledgerResult.data);
+            if (usersResult.ok) {
+                setUsers(usersResult.data);
             }
             setError(null);
         } catch (err) {
@@ -231,12 +244,15 @@ export const useRentLedgerAdmin = (): IUseRentLedgerAdminResult => {
         setBusy(true);
         setError(null);
         try {
-            const response = await request();
-            if (!response.ok) {
-                setError(await readRentError(response, fallback));
+            const result = await requestJson<unknown>(request, fallback);
+            if (!result.ok) {
+                if (result.cause !== undefined) {
+                    console.error(result.cause);
+                }
+                setError(result.error);
                 return null;
             }
-            return await response.json();
+            return result.data;
         } catch (err) {
             console.error(err);
             setError(fallback);

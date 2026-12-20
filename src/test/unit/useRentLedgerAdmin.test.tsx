@@ -34,14 +34,6 @@ vi.mock('@/api/rent.api.ts', () => ({
     APIDeleteRentIncome: vi.fn(),
     APIRecordRentMovement: vi.fn(),
     APIResetRentLedger: vi.fn(),
-    readRentError: vi.fn(async (response: Response, fallback: string) => {
-        try {
-            const data = await response.json() as { message?: string };
-            return data.message || fallback;
-        } catch {
-            return fallback;
-        }
-    }),
 }));
 
 const annaId = 'a'.repeat(24);

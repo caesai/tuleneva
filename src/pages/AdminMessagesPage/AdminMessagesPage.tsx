@@ -9,11 +9,10 @@ import {
     APIDeleteContactMessage,
     APIListContactMessages,
     APISetContactRead,
-    readContactError,
     readContactList,
     readContactMessage,
 } from '@/api/contact.api.ts';
-import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
+import { requestJson } from '@/api/requestJson.ts';
 import type { ContactMessageView } from '../../../shared/contactMessage.ts';
 import ui from '@/theme/ui.module.css';
 import css from './AdminMessagesPage.module.css';
@@ -54,16 +53,22 @@ export const AdminMessagesPage: React.FC = () => {
             setLoading(true);
             setError(null);
             try {
-                const response = await retryOnceIfUnauthorized(() => APIListContactMessages());
+                const result = await requestJson(
+                    () => APIListContactMessages(),
+                    'Не удалось загрузить сообщения',
+                    { retryUnauthorized: true, readSuccess: readContactList },
+                );
                 if (cancelled) {
                     return;
                 }
-                if (!response.ok) {
-                    setError(await readContactError(response, 'Не удалось загрузить сообщения'));
+                if (!result.ok) {
+                    if (result.cause !== undefined) {
+                        console.error(result.cause);
+                    }
+                    setError(result.error);
                     return;
                 }
-                const data = await readContactList(response);
-                setMessages(data.messages);
+                setMessages(result.data.messages);
             } catch (err) {
                 console.error(err);
                 if (!cancelled) {
@@ -85,12 +90,19 @@ export const AdminMessagesPage: React.FC = () => {
         setBusyId(item.id);
         setError(null);
         try {
-            const response = await retryOnceIfUnauthorized(() => APISetContactRead(item.id, read));
-            if (!response.ok) {
-                setError(await readContactError(response, 'Не удалось обновить сообщение'));
+            const result = await requestJson(
+                () => APISetContactRead(item.id, read),
+                'Не удалось обновить сообщение',
+                { retryUnauthorized: true, readSuccess: readContactMessage },
+            );
+            if (!result.ok) {
+                if (result.cause !== undefined) {
+                    console.error(result.cause);
+                }
+                setError(result.error);
                 return;
             }
-            const updated = await readContactMessage(response);
+            const updated = result.data;
             setMessages((current) => current.map((row) => (row.id === updated.id ? updated : row)));
         } catch (err) {
             console.error(err);
@@ -108,9 +120,16 @@ export const AdminMessagesPage: React.FC = () => {
         setBusyId(id);
         setError(null);
         try {
-            const response = await retryOnceIfUnauthorized(() => APIDeleteContactMessage(id));
-            if (!response.ok) {
-                setError(await readContactError(response, 'Не удалось удалить сообщение'));
+            const result = await requestJson<void>(
+                () => APIDeleteContactMessage(id),
+                'Не удалось удалить сообщение',
+                { retryUnauthorized: true, emptySuccess: true },
+            );
+            if (!result.ok) {
+                if (result.cause !== undefined) {
+                    console.error(result.cause);
+                }
+                setError(result.error);
                 return;
             }
             setMessages((current) => current.filter((row) => row.id !== id));

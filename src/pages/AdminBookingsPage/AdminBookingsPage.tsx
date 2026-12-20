@@ -6,8 +6,8 @@
 import React, { useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { ClockIcon, SessionsIcon } from '@/components/Icons/Icons.tsx';
-import { APIGetBookingStats, readBookingStatsError } from '@/api/bookings.api.ts';
-import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
+import { APIGetBookingStats } from '@/api/bookings.api.ts';
+import { requestJson } from '@/api/requestJson.ts';
 import { rehearsalTypeChipClass } from '@/theme/rehearsalChips.ts';
 import type { TRehearsalType } from '@/types/timetable.types.ts';
 import ui from '@/theme/ui.module.css';
@@ -107,15 +107,22 @@ export const AdminBookingsPage: React.FC = () => {
             setLoading(true);
             setError(null);
             try {
-                const response = await retryOnceIfUnauthorized(() => APIGetBookingStats(cursor));
+                const result = await requestJson<BookingMonthStats>(
+                    () => APIGetBookingStats(cursor),
+                    'Не удалось загрузить брони',
+                    { retryUnauthorized: true },
+                );
                 if (cancelled) {
                     return;
                 }
-                if (!response.ok) {
-                    setError(await readBookingStatsError(response));
+                if (!result.ok) {
+                    if (result.cause !== undefined) {
+                        console.error(result.cause);
+                    }
+                    setError(result.error);
                     return;
                 }
-                setStats(await response.json() as BookingMonthStats);
+                setStats(result.data);
             } catch (err) {
                 console.error(err);
                 if (!cancelled) {

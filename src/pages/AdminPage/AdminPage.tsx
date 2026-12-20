@@ -30,7 +30,7 @@ import {
 } from '@/utils/rolePermissions.ts';
 import { ROLE_LABELS, UserCard, type IRoleLogEntry } from './UserCard.tsx';
 import { useWebSocket, type WebSocketMessage } from '@/hooks/useWebSocket.ts';
-import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
+import { requestJson } from '@/api/requestJson.ts';
 
 /** Краткая запись инвайта из GET /api/auth/invite/history. */
 interface IInviteHistoryItem {
@@ -120,11 +120,19 @@ export const AdminPage: React.FC = () => {
             setLoading(true);
         }
         try {
-            const response = await retryOnceIfUnauthorized(() => APIGetUsers());
-            if (response.ok) {
-                const data = await response.json();
-                setUsers(data);
+            const result = await requestJson<IUser[]>(
+                () => APIGetUsers(),
+                'Failed to fetch users',
+                { retryUnauthorized: true, ignoreErrorBody: true },
+            );
+            if (result.ok) {
+                setUsers(result.data);
                 setError(null);
+            } else if (result.cause !== undefined) {
+                if (!options.silent) {
+                    setError('An error occurred');
+                }
+                console.error(result.cause);
             } else if (!options.silent) {
                 setError('Failed to fetch users');
             }
@@ -146,16 +154,22 @@ export const AdminPage: React.FC = () => {
      */
     const fetchInviteHistory = useCallback(async () => {
         try {
-            const response = await retryOnceIfUnauthorized(() => APIGetInviteHistory());
-            if (!response.ok) {
-                return;
-            }
-            const data = (await response.json()) as {
+            const result = await requestJson<{
                 live?: IInviteHistoryItem[];
                 history?: IInviteHistoryItem[];
-            };
-            setInviteLive(data.live ?? []);
-            setInviteHistory(data.history ?? []);
+            }>(
+                () => APIGetInviteHistory(),
+                '',
+                { retryUnauthorized: true, ignoreErrorBody: true },
+            );
+            if (!result.ok) {
+                if (result.cause !== undefined) {
+                    console.error(result.cause);
+                }
+                return;
+            }
+            setInviteLive(result.data.live ?? []);
+            setInviteHistory(result.data.history ?? []);
         } catch (err) {
             console.error(err);
         }
@@ -201,15 +215,21 @@ export const AdminPage: React.FC = () => {
         }
 
         try {
-            const response = await APIUpdateUserRole(userId || '', newRole);
-            if (response.ok) {
+            const result = await requestJson<void>(
+                () => APIUpdateUserRole(userId || '', newRole),
+                'Failed to update role',
+                { emptySuccess: true },
+            );
+            if (result.ok) {
                 setUsers(prev => prev.map(u => u._id === userId ? { ...u, role: newRole } : u));
                 if (roleLogUserId === userId) {
                     void loadRoleLog(userId);
                 }
+            } else if (result.cause !== undefined) {
+                console.error(result.cause);
+                alert('An error occurred');
             } else {
-                const data = await response.json().catch(() => ({}));
-                alert(data.message || 'Failed to update role');
+                alert(result.error);
             }
         } catch (err) {
             console.error(err);
@@ -224,11 +244,17 @@ export const AdminPage: React.FC = () => {
     const loadRoleLog = async (targetId: string) => {
         setRoleLogLoading(true);
         try {
-            const response = await APIGetUserRoleLog(targetId);
-            if (response.ok) {
-                const data = (await response.json()) as { entries?: IRoleLogEntry[] };
-                setRoleLogEntries(data.entries ?? []);
+            const result = await requestJson<{ entries?: IRoleLogEntry[] }>(
+                () => APIGetUserRoleLog(targetId),
+                '',
+                { ignoreErrorBody: true },
+            );
+            if (result.ok) {
+                setRoleLogEntries(result.data.entries ?? []);
             } else {
+                if (result.cause !== undefined) {
+                    console.error(result.cause);
+                }
                 setRoleLogEntries([]);
             }
         } catch (err) {
@@ -270,16 +296,18 @@ export const AdminPage: React.FC = () => {
         }
         setEmailLoginLoading(true);
         try {
-            const response = await APISetUserEmailLogin(targetId, email, password);
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                const message = data.message || 'Не удалось сохранить почту';
-                alert(message);
-                throw new Error(message);
+            const result = await requestJson<IUser & { pendingConfirmation?: boolean }>(
+                () => APISetUserEmailLogin(targetId, email, password),
+                'Не удалось сохранить почту',
+            );
+            if (!result.ok) {
+                if (result.cause !== undefined) {
+                    throw result.cause;
+                }
+                alert(result.error);
+                throw new Error(result.error);
             }
-            const updated = await response.json() as IUser & {
-                pendingConfirmation?: boolean;
-            };
+            const updated = result.data;
             setUsers((prev) =>
                 prev.map((u) => (u._id === targetId ? { ...u, ...updated } : u)),
             );
@@ -309,12 +337,18 @@ export const AdminPage: React.FC = () => {
         }
 
         try {
-            const response = await APIDeleteUser(userId || '');
-            if (response.ok) {
+            const result = await requestJson<void>(
+                () => APIDeleteUser(userId || ''),
+                'Failed to delete user',
+                { emptySuccess: true },
+            );
+            if (result.ok) {
                 setUsers(prev => prev.filter(u => u._id !== userId));
+            } else if (result.cause !== undefined) {
+                console.error(result.cause);
+                alert('An error occurred');
             } else {
-                const data = await response.json().catch(() => ({}));
-                alert(data.message || 'Failed to delete user');
+                alert(result.error);
             }
         } catch (err) {
             console.error(err);
@@ -349,19 +383,29 @@ export const AdminPage: React.FC = () => {
         setInviteRevoked(false);
 
         try {
-            const response = await APIGenerateInvite({
-                initialRole: inviteInitialRole,
-                allowedProviders,
-                multiUse: inviteMultiUse,
-            });
-            if (response.ok) {
-                const data = await response.json();
+            const result = await requestJson<{
+                code?: string;
+                inviteLink?: string;
+                telegramInviteLink?: string;
+                webInviteLink?: string;
+                allowedProviders?: TAuthProvider[];
+            }>(
+                () => APIGenerateInvite({
+                    initialRole: inviteInitialRole,
+                    allowedProviders,
+                    multiUse: inviteMultiUse,
+                }),
+                'Не удалось сгенерировать ссылку',
+                { ignoreErrorBody: true },
+            );
+            if (result.ok) {
+                const data = result.data;
                 const providers: TAuthProvider[] = data.allowedProviders ?? allowedProviders;
                 setInviteCode(data.code ?? null);
                 setInviteAllowedProviders(providers);
                 setInviteLink(
                     providers.includes('telegram')
-                        ? (data.telegramInviteLink || data.inviteLink)
+                        ? (data.telegramInviteLink || data.inviteLink || null)
                         : null,
                 );
                 setWebInviteLink(
@@ -370,6 +414,9 @@ export const AdminPage: React.FC = () => {
                 setIsInviteOptionsOpen(false);
                 setIsInviteModalOpen(true);
                 void fetchInviteHistory();
+            } else if (result.cause !== undefined) {
+                console.error(result.cause);
+                alert('Произошла ошибка');
             } else {
                 alert('Не удалось сгенерировать ссылку');
             }
@@ -388,10 +435,17 @@ export const AdminPage: React.FC = () => {
         if (!inviteCode) return;
         setRevokeLoading(true);
         try {
-            const response = await APIRevokeInvite(inviteCode);
-            if (response.ok) {
+            const result = await requestJson<void>(
+                () => APIRevokeInvite(inviteCode),
+                'Не удалось закрыть ссылку',
+                { emptySuccess: true, ignoreErrorBody: true },
+            );
+            if (result.ok) {
                 setInviteRevoked(true);
                 void fetchInviteHistory();
+            } else if (result.cause !== undefined) {
+                console.error(result.cause);
+                alert('Произошла ошибка');
             } else {
                 alert('Не удалось закрыть ссылку');
             }
