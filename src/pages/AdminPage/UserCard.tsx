@@ -172,7 +172,7 @@ export const UserCard: React.FC<UserCardProps> = ({
                     ) : (
                         <ul className={css.inviteHistoryList}>
                             {roleLogEntries.map((entry) => (
-                                <li key={entry.id}>
+                                <li key={entry.id} className={css.inviteRow}>
                                     {ROLE_LABELS[entry.fromRole]}
                                     {' → '}
                                     {ROLE_LABELS[entry.toRole]}
