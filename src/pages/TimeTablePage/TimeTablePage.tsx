@@ -25,7 +25,7 @@ import { readSavedBandNames, useTimeTableBooking } from '@/hooks/useTimeTableBoo
 import { useTimeTableEmailAuth } from '@/hooks/useTimeTableEmailAuth.ts';
 import { studioTodayMoment } from '@/lib/studioToday.ts';
 import type { TRehearsalType } from '@/types/timetable.types';
-import { formatDdMmYyyyMoscow, isStudioDayBeforeToday } from '../../../shared/studioHours.ts';
+import { formatDdMmYyyyMoscow, isSlotInPast, isStudioDayBeforeToday } from '../../../shared/studioHours.ts';
 import { APICloseStudioDay, APIReopenStudioDay } from '@/api/timetable.api.ts';
 import { APIGetMyRent } from '@/api/rent.api.ts';
 import { BookingActionBar } from '@/components/BookingActionBar/BookingActionBar.tsx';
@@ -63,6 +63,8 @@ const CLOSED_PAGE_META: IPageMeta = {
  * - Показывает временные слоты для выбранной даты, указывая забронированные и доступные часы.
  * - Позволяет авторизованным пользователям бронировать свободные часы.
  * - Позволяет авторизованным пользователям (или администраторам) отменять свои бронирования.
+ * - Админ и super_admin открывают прошедший день в календаре и снимают уже стоящую бронь,
+ *   в том числе часы, которые сегодня уже начались. Свободный прошедший час не бронируется.
  * - Администратор закрывает и открывает день целиком из замка в шапке. Подтверждение — диалог.
  *   Закрытый день не выглядит свободным: плашка «Студия закрыта» остаётся над часами.
  * - Обрабатывает взаимодействие с API для бронирования и отмены.
@@ -279,10 +281,22 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         setClosureDialogOpen(false);
     };
 
+    const selectedDateDdMmYyyy = selectedDate
+        ? moment(selectedDate).format('DD/MM/YYYY')
+        : formatDdMmYyyyMoscow(new Date());
+    const isSelectedDayBeforeToday = isStudioDayBeforeToday(selectedDateDdMmYyyy);
+    const hasBookedHours = bookedHours.length > 0;
+    // Бронь только сегодня и позже. Админ на прошедшем дне с бронями открывает сетку, чтобы снять слот.
+    const canBookSelectedDate = canManageBookings && !isSelectedDayBeforeToday;
+    const canCancelSelectedDate = canManageBookings && (!isSelectedDayBeforeToday || isAdmin);
+    const canManageSelectedDate = canBookSelectedDate
+        || (canCancelSelectedDate && isSelectedDayBeforeToday && hasBookedHours);
+
     /**
      * Обрабатывает клики по отдельным часовым слотам.
      * Переключает выбор для бронирования или отмены.
-     * Свободный час закрытого дня не выбирается. Свою бронь снять можно.
+     * Свободный час закрытого дня и свободный прошедший час не выбираются.
+     * Свою бронь снять можно; прошедшую бронь снимает только админ.
      *
      * @param {string} hour - Строка часа (например, "14:00").
      */
@@ -296,12 +310,16 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         const isBooked = bookedHours.some(b => b.hour === hour);
         const booking = bookedHours.find(b => b.hour === hour);
         const isMyBooking = currentUserId !== '' && String(booking?.userId) === currentUserId;
+        const slotIsPast = isSlotInPast(selectedDateDdMmYyyy, hour);
 
-        if (!isBooked && dayClosed) {
+        if (!isBooked && (dayClosed || slotIsPast)) {
             return;
         }
 
         if (isBooked) {
+            if (slotIsPast && !isAdmin) {
+                return;
+            }
             if (isMyBooking || isAdmin) {
                 // Переключаем часы для отмены
                 setHoursToCancel(prev =>
@@ -341,14 +359,8 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         }
     }, [dayClosed]);
 
-    const selectedDateDdMmYyyy = selectedDate
-        ? moment(selectedDate).format('DD/MM/YYYY')
-        : formatDdMmYyyyMoscow(new Date());
-    const isSelectedDayBeforeToday = isStudioDayBeforeToday(selectedDateDdMmYyyy);
-    const hasBookedHours = bookedHours.length > 0;
-    const canManageSelectedDate = canManageBookings && !isSelectedDayBeforeToday;
-    const isBookingEnabled = selectedHours.length > 0 && canManageSelectedDate && !dayClosed;
-    const isBookingCancelling = hoursToCancel.length > 0 && canManageSelectedDate;
+    const isBookingEnabled = selectedHours.length > 0 && canBookSelectedDate && !dayClosed;
+    const isBookingCancelling = hoursToCancel.length > 0 && canCancelSelectedDate;
     const bookingMode = isBookingEnabled ? 'book' : isBookingCancelling ? 'cancel' : null;
     const activeTab = canManageSelectedDate && !isScheduleMode ? 'booking' : 'schedule';
 
@@ -497,7 +509,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
 
             <ToastContainer toasts={toasts} onRemove={removeToast} />
 
-            {canManageSelectedDate && isBookingModalOpen && (
+            {canBookSelectedDate && isBookingModalOpen && (
                 <Suspense fallback={null}>
                     <LazyBookModalPopup
                         isOpen={isBookingModalOpen}

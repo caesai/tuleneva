@@ -20,9 +20,9 @@ interface TimeSlotsProps {
     onHourClick: (hour: string) => void;
     /** ID текущего авторизованного пользователя */
     currentUserId: string;
-    /** Флаг, указывающий, является ли текущий пользователь администратором */
+    /** admin или super_admin: может снимать чужие и прошедшие брони */
     isAdmin: boolean;
-    /** Флаг, указывающий, является ли выбранная дата прошедшей (блокирует взаимодействие) */
+    /** Флаг, указывающий, является ли выбранная дата прошедшей (участник не взаимодействует) */
     isSelectedDayBeforeToday: boolean;
     /** Выбранная дата DD/MM/YYYY (для проверки прошедших слотов по Москве) */
     selectedDateDdMmYyyy: string;
@@ -45,6 +45,8 @@ const getAvatarFallback = (username?: string): string => {
  * - Отображает занятые слоты специальным стилем.
  * - Подсвечивает собственные бронирования пользователя.
  * - Блокирует взаимодействие с чужими бронированиями (если не админ) и прошедшими датами.
+ * - Админ может выбрать уже занятый прошедший слот, чтобы его отменить.
+ *   Свободный прошедший слот по-прежнему нельзя забронировать.
  *
  * @param props - Свойства компонента.
  */
@@ -86,12 +88,15 @@ export const TimeSlots: React.FC<TimeSlotsProps> = (
                 const isSelectedForCancellation = hoursToCancel.includes(hour);
                 const rehearsalType = booking?.rehearsalType ?? 'rehearsal';
 
+                const slotIsPast = isSlotTimePassed(hour);
+                // Админ снимает уже стоящую бронь и после начала слота. Пустой прошедший час закрыт всем.
+                const canAdminCancelPastSlot = isAdmin && canCancel;
                 // Слот недоступен, если:
                 // 1. Занят кем-то другим и пользователь не админ, ИЛИ
-                // 2. Сегодняшний день и время слота уже прошло
+                // 2. Время слота уже прошло, и это не отмена админом занятого часа
                 const isDisabledForBooking = (isDayClosed && !isBooked)
                     || (isBooked && !canCancel)
-                    || isSlotTimePassed(hour);
+                    || (slotIsPast && !canAdminCancelPastSlot);
                 const slotState = isBooked ? 'занят' : (isDayClosed ? 'день закрыт' : 'свободен');
 
                 return (
@@ -114,7 +119,12 @@ export const TimeSlots: React.FC<TimeSlotsProps> = (
                             if (isDayClosed && !isBooked) {
                                 return;
                             }
-                            if ((canCancel || !isBooked) && !isSelectedDayBeforeToday) {
+                            const canSelectPastBooked = canAdminCancelPastSlot;
+                            if (
+                                (canCancel || !isBooked)
+                                && (!slotIsPast || canSelectPastBooked)
+                                && (!isSelectedDayBeforeToday || canSelectPastBooked)
+                            ) {
                                 onHourClick(hour);
                             }
                         }}

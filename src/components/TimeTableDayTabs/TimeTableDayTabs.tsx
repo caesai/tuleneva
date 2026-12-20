@@ -13,6 +13,7 @@ import css from '@/components/TimeTableDayTabs/TimeTableDayTabs.module.css';
 export interface ITimeTableDayTabsProps {
     activeTab: string;
     hasBookedHours: boolean;
+    /** Сетка часов доступна: бронь на сегодня/будущее или отмена админом на прошедшем дне с бронями. */
     canManageSelectedDate: boolean;
     selectedDate: Moment | null;
     bookedHours: IHour[];
