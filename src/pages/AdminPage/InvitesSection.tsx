@@ -5,8 +5,38 @@
 import React from 'react';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import { LinkIcon, PlusIcon } from '@/components/Icons/Icons.tsx';
-import { useInvites } from '@/hooks/useInvites.ts';
+import { useInvites, type IInviteHistoryItem } from '@/hooks/useInvites.ts';
 import css from './AdminPage.module.css';
+
+/**
+ * Короткий код и тихие плашки статуса одной ссылки.
+ * Живая строка показывает тип и срок, архивная — «отозвана» или «использована».
+ * @param props.item Запись из истории инвайтов
+ * @param props.archived Архивная ссылка из блока «История»
+ * @returns Строка списка
+ */
+const InviteLinkRow: React.FC<{
+    item: IInviteHistoryItem;
+    archived?: boolean;
+}> = ({ item, archived = false }) => {
+    const status = archived
+        ? (item.revokedAt ? 'отозвана' : item.usedAt ? 'использована' : null)
+        : (item.multiUse ? `многоразовая (${item.useCount})` : 'одноразовая');
+
+    return (
+        <li className={css.inviteRow}>
+            <code className={css.inviteCode}>{item.code.slice(0, 8)}…</code>
+            <span className={css.inviteMeta}>
+                {status ? <span className={css.inviteBadge}>{status}</span> : null}
+                {!archived ? (
+                    <span className={css.inviteBadge}>
+                        до {new Date(item.expiresAt).toLocaleDateString('ru-RU')}
+                    </span>
+                ) : null}
+            </span>
+        </li>
+    );
+};
 
 /**
  * Кнопка приглашения, списки ссылок и модалки настроек и результата.
@@ -30,41 +60,27 @@ export const InvitesSection: React.FC = () => {
                 {(invites.live.length > 0 || invites.history.length > 0) && (
                     <div className={css.inviteHistory}>
                         {invites.live.length > 0 && (
-                            <>
+                            <div className={css.inviteHistoryBlock}>
                                 <p className={css.inviteHistoryTitle}>
                                     <LinkIcon className={css.historyIcon} />
                                     Живые ссылки
                                 </p>
                                 <ul className={css.inviteHistoryList}>
                                     {invites.live.map((item) => (
-                                        <li key={item.code}>
-                                            <code>{item.code.slice(0, 8)}…</code>
-                                            {item.multiUse
-                                                ? ` · многоразовая (${item.useCount})`
-                                                : ' · одноразовая'}
-                                            {' · до '}
-                                            {new Date(item.expiresAt).toLocaleDateString('ru-RU')}
-                                        </li>
+                                        <InviteLinkRow key={item.code} item={item} />
                                     ))}
                                 </ul>
-                            </>
+                            </div>
                         )}
                         {invites.history.length > 0 && (
-                            <>
+                            <div className={css.inviteHistoryBlock}>
                                 <p className={css.inviteHistoryTitle}>История</p>
                                 <ul className={css.inviteHistoryList}>
                                     {invites.history.slice(0, 10).map((item) => (
-                                        <li key={item.code}>
-                                            <code>{item.code.slice(0, 8)}…</code>
-                                            {item.revokedAt
-                                                ? ' · отозвана'
-                                                : item.usedAt
-                                                  ? ' · использована'
-                                                  : ''}
-                                        </li>
+                                        <InviteLinkRow key={item.code} item={item} archived />
                                     ))}
                                 </ul>
-                            </>
+                            </div>
                         )}
                     </div>
                 )}

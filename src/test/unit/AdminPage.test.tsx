@@ -5,14 +5,28 @@
  * - матрицу ролей в селекте (нет `super_admin` для гостя при админе);
  * - корректное отображение веб-ссылки при `allowedProviders: ['web']`;
  * - отсутствие цикла повторных запросов при нестабильной ссылке `user`
- *   из мок-хука `useAuth` (регрессия на identity-loop в `useEffect`).
+ *   из мок-хука `useAuth` (регрессия на identity-loop в `useEffect`);
+ * - живые ссылки и историю инвайтов на светлой карточке без `--tg-theme-*`.
  */
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import { AdminPage } from '@/pages/AdminPage/AdminPage.tsx';
-import { APIGenerateInvite, APIGetUsers, APIRevokeInvite, APIUpdateUserRole } from '@/api/user.api.ts';
+import {
+    APIGenerateInvite,
+    APIGetInviteHistory,
+    APIGetUsers,
+    APIRevokeInvite,
+    APIUpdateUserRole,
+} from '@/api/user.api.ts';
+
+const adminCss = readFileSync(
+    path.resolve(process.cwd(), 'src/pages/AdminPage/AdminPage.module.css'),
+    'utf8',
+);
 
 const mockNavigate = vi.fn();
 
@@ -83,6 +97,11 @@ describe('AdminPage', () => {
     beforeEach(() => {
         mockNavigate.mockClear();
         vi.mocked(APIGetUsers).mockClear();
+        vi.mocked(APIGetInviteHistory).mockClear();
+        vi.mocked(APIGetInviteHistory).mockResolvedValue({
+            ok: true,
+            json: async () => ({ live: [], history: [] }),
+        } as Response);
     });
 
     it('возвращает к разделам админки, без прежних ссылок на аренду и брони', async () => {
@@ -208,5 +227,52 @@ describe('AdminPage', () => {
         await user.click(screen.getByRole('button', { name: 'Закрыть ссылку' }));
         expect(APIRevokeInvite).toHaveBeenCalledWith('abc');
         expect(await screen.findByText(/Ссылка закрыта/)).toBeInTheDocument();
+    });
+
+    it('shows live invite links and archived history with the original Russian copy', async () => {
+        vi.mocked(APIGetInviteHistory).mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                live: [{
+                    code: '08a4db2cffff',
+                    multiUse: false,
+                    useCount: 0,
+                    expiresAt: '2026-12-21T00:00:00.000Z',
+                    usedAt: null,
+                    revokedAt: null,
+                }],
+                history: [{
+                    code: 'oldcode99aa',
+                    multiUse: true,
+                    useCount: 2,
+                    expiresAt: '2026-12-01T00:00:00.000Z',
+                    usedAt: '2026-12-02T00:00:00.000Z',
+                    revokedAt: null,
+                }],
+            }),
+        } as Response);
+
+        render(
+            <MemoryRouter>
+                <AdminPage />
+            </MemoryRouter>,
+        );
+
+        expect(await screen.findByText('Живые ссылки')).toBeInTheDocument();
+        expect(screen.getByText('08a4db2c…')).toBeInTheDocument();
+        expect(screen.getByText('одноразовая')).toBeInTheDocument();
+        expect(screen.getByText(`до ${new Date('2026-12-21T00:00:00.000Z').toLocaleDateString('ru-RU')}`)).toBeInTheDocument();
+        expect(screen.getByText('История')).toBeInTheDocument();
+        expect(screen.getByText('oldcode9…')).toBeInTheDocument();
+        expect(screen.getByText('использована')).toBeInTheDocument();
+    });
+
+    it('keeps invite cards and related admin surfaces on the light palette', () => {
+        expect(adminCss).not.toMatch(/var\(--tg-theme-/);
+        expect(adminCss).toMatch(/\.inviteHistory\s*\{[^}]*background:\s*#fff/s);
+        expect(adminCss).toMatch(/\.inviteHistory\s*\{[^}]*color:\s*#111/s);
+        expect(adminCss).toMatch(/\.inviteHistoryTitle\s*\{[^}]*color:\s*#111/s);
+        expect(adminCss).toMatch(/\.inviteModal\s*\{[^}]*color:\s*#111/s);
+        expect(adminCss).toMatch(/\.error\s*\{[^}]*color:\s*#8f2d2d/s);
     });
 });
