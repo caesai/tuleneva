@@ -14,6 +14,7 @@
 | `server/` | **Бэкенд**: Express, Mongoose, Telegraf (TypeScript → бандл `dist/index.cjs`) |
 | `server/music/` | Каталог, события прослушивания, публикация |
 | `server/rent/` | Журнал целей студии и общий котёл |
+| `server/users/` | Админские маршруты `/api/users`: список, роль, журнал, почта, удаление |
 | `server/notifications/` | Личные уведомления админам в Telegram |
 | `server/storage/` | Объектное хранилище: local или S3 |
 | `server/seo/` | HTML для `/music` и JPEG Open Graph |
