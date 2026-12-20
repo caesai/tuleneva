@@ -23,7 +23,6 @@ describe('TimeSlots on a closed day', () => {
                 onHourClick={onHourClick}
                 currentUserId="me"
                 isAdmin={false}
-                isSelectedDayBeforeToday={false}
                 selectedDateDdMmYyyy="15/06/2030"
                 isDayClosed
             />,
