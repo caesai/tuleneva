@@ -25,7 +25,8 @@ import { readSavedBandNames, useTimeTableBooking } from '@/hooks/useTimeTableBoo
 import { useTimeTableEmailAuth } from '@/hooks/useTimeTableEmailAuth.ts';
 import { studioTodayMoment } from '@/lib/studioToday.ts';
 import type { TRehearsalType } from '@/types/timetable.types';
-import { formatDdMmYyyyMoscow, isSlotInPast, isStudioDayBeforeToday } from '../../../shared/studioHours.ts';
+import { formatDdMmYyyyMoscow } from '../../../shared/studioHours.ts';
+import { resolveScheduleDayRules, resolveScheduleSlotRules } from '@/lib/scheduleRules.ts';
 import { APICloseStudioDay, APIReopenStudioDay } from '@/api/timetable.api.ts';
 import { APIGetMyRent } from '@/api/rent.api.ts';
 import { BookingActionBar } from '@/components/BookingActionBar/BookingActionBar.tsx';
@@ -284,13 +285,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
     const selectedDateDdMmYyyy = selectedDate
         ? moment(selectedDate).format('DD/MM/YYYY')
         : formatDdMmYyyyMoscow(new Date());
-    const isSelectedDayBeforeToday = isStudioDayBeforeToday(selectedDateDdMmYyyy);
     const hasBookedHours = bookedHours.length > 0;
-    // Бронь только сегодня и позже. Админ на прошедшем дне с бронями открывает сетку, чтобы снять слот.
-    const canBookSelectedDate = canManageBookings && !isSelectedDayBeforeToday;
-    const canCancelSelectedDate = canManageBookings && (!isSelectedDayBeforeToday || isAdmin);
-    const canManageSelectedDate = canBookSelectedDate
-        || (canCancelSelectedDate && isSelectedDayBeforeToday && hasBookedHours);
 
     /**
      * Обрабатывает клики по отдельным часовым слотам.
@@ -301,33 +296,29 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
      * @param {string} hour - Строка часа (например, "14:00").
      */
     const handleHourClick = (hour: string) => {
-        // Только подтвержденный авторизованный пользователь может выбирать слоты.
-        if (!canManageBookings) {
+        const slot = resolveScheduleSlotRules({
+            hour,
+            bookedHours,
+            currentUserId,
+            isAdmin,
+            canManageBookings,
+            selectedDateDdMmYyyy,
+            isDayClosed: dayClosed,
+        });
+        if (!slot.isClickable) {
             return;
         }
 
-        // Проверяем, является ли кликнутый час одним из уже забронированных
-        const isBooked = bookedHours.some(b => b.hour === hour);
-        const booking = bookedHours.find(b => b.hour === hour);
-        const isMyBooking = currentUserId !== '' && String(booking?.userId) === currentUserId;
-        const slotIsPast = isSlotInPast(selectedDateDdMmYyyy, hour);
-
-        if (!isBooked && (dayClosed || slotIsPast)) {
+        if (slot.action === 'cancel') {
+            // Переключаем часы для отмены
+            setHoursToCancel(prev =>
+                prev.includes(hour) ? prev.filter(h => h !== hour) : [...prev, hour]
+            );
+            setSelectedHours([]); // Очищаем часы для бронирования
             return;
         }
 
-        if (isBooked) {
-            if (slotIsPast && !isAdmin) {
-                return;
-            }
-            if (isMyBooking || isAdmin) {
-                // Переключаем часы для отмены
-                setHoursToCancel(prev =>
-                    prev.includes(hour) ? prev.filter(h => h !== hour) : [...prev, hour]
-                );
-                setSelectedHours([]); // Очищаем часы для бронирования
-            }
-        } else {
+        if (slot.action === 'book') {
             // Переключаем часы для нового бронирования
             setSelectedHours(prev =>
                 prev.includes(hour) ? prev.filter(h => h !== hour) : [...prev, hour]
@@ -359,10 +350,22 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
         }
     }, [dayClosed]);
 
-    const isBookingEnabled = selectedHours.length > 0 && canBookSelectedDate && !dayClosed;
-    const isBookingCancelling = hoursToCancel.length > 0 && canCancelSelectedDate;
-    const bookingMode = isBookingEnabled ? 'book' : isBookingCancelling ? 'cancel' : null;
-    const activeTab = canManageSelectedDate && !isScheduleMode ? 'booking' : 'schedule';
+    const {
+        isSelectedDayBeforeToday,
+        canBookSelectedDate,
+        canManageSelectedDate,
+        bookingMode,
+        activeTab,
+    } = resolveScheduleDayRules({
+        canManageBookings,
+        isAdmin,
+        selectedDateDdMmYyyy,
+        hasBookedHours,
+        dayClosed,
+        selectedHours,
+        hoursToCancel,
+        isScheduleMode,
+    });
 
     const getReadonlyMessage = () => {
         if (dayClosed) return 'Студия закрыта. Новые брони не принимаются.';
@@ -588,7 +591,7 @@ export const TimeTablePage: React.FC = (): JSX.Element => {
                                     canViewUserDetails={canViewUserDetails}
                                     currentUserId={currentUserId}
                                     isAdmin={isAdmin}
-                                    isSelectedDayBeforeToday={isSelectedDayBeforeToday}
+                                    canManageBookings={canManageBookings}
                                     isDayClosed={dayClosed}
                                     selectedDateDdMmYyyy={selectedDateDdMmYyyy}
                                     onScheduleModeChange={handleScheduleModeChange}

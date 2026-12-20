@@ -29,7 +29,6 @@ const renderSlots = (overrides: Partial<ComponentProps<typeof TimeSlots>> = {}) 
             onHourClick={onHourClick}
             currentUserId="admin-1"
             isAdmin
-            isSelectedDayBeforeToday={false}
             selectedDateDdMmYyyy="15/06/2030"
             isDayClosed={false}
             {...overrides}
@@ -76,7 +75,6 @@ describe('TimeSlots past cancel', () => {
     it('lets an admin select a booked hour on a past day', async () => {
         const user = userEvent.setup();
         const { onHourClick } = renderSlots({
-            isSelectedDayBeforeToday: true,
             selectedDateDdMmYyyy: '14/06/2030',
             bookedHours: [booked('18:00', 'other')],
         });
