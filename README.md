@@ -328,6 +328,7 @@ tuleneva/
 │   ├── notifications/      # личные уведомления админам в Telegram
 │   ├── contact/            # письма с главной и пинг super_admin
 │   ├── rent/               # журнал целей и общий котёл
+│   ├── users/              # админские маршруты /api/users
 │   ├── storage/            # local / S3, ключи объектов
 │   ├── seo/                # HTML /music и JPEG Open Graph
 │   ├── realtime/           # createBroadcast — publish /ws

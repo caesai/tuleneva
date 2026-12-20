@@ -36,6 +36,7 @@ describe('role integration', () => {
             .set(authHeader(user));
 
         expect(res.status).toBe(403);
+        expect(res.body.message).toBe('Access denied');
     });
 
     it('GET /api/users returns 401 without token', async () => {
@@ -132,6 +133,61 @@ describe('role integration', () => {
             .set(authHeader(superAdmin));
 
         expect(res.status).toBe(200);
+    });
+
+    it('regular user gets 403 Access denied on admin user routes', async () => {
+        const user = await seedUser({ role: 'user' });
+        const guest = await seedUser({ role: 'guest', first_name: 'Target' });
+
+        const role = await request(app)
+            .put(`/api/users/${guest._id}/role`)
+            .set(authHeader(user))
+            .send({ role: 'user' });
+        expect(role.status).toBe(403);
+        expect(role.body.message).toBe('Access denied');
+
+        const log = await request(app)
+            .get(`/api/users/${guest._id}/role-log`)
+            .set(authHeader(user));
+        expect(log.status).toBe(403);
+        expect(log.body.message).toBe('Access denied');
+
+        const emailLogin = await request(app)
+            .put(`/api/users/${guest._id}/email-login`)
+            .set(authHeader(user))
+            .send({ email: 'target@example.com', password: 'password12' });
+        expect(emailLogin.status).toBe(403);
+        expect(emailLogin.body.message).toBe('Access denied');
+
+        const deleted = await request(app)
+            .delete(`/api/users/${guest._id}`)
+            .set(authHeader(user));
+        expect(deleted.status).toBe(403);
+        expect(deleted.body.message).toBe('Access denied');
+    });
+
+    it('admin role change rejects an unknown role', async () => {
+        const admin = await seedUser({ role: 'admin' });
+        const guest = await seedUser({ role: 'guest', first_name: 'BadRole' });
+
+        const res = await request(app)
+            .put(`/api/users/${guest._id}/role`)
+            .set(authHeader(admin))
+            .send({ role: 'owner' });
+
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe('Invalid role provided.');
+    });
+
+    it('role-log rejects an invalid user id', async () => {
+        const admin = await seedUser({ role: 'admin' });
+
+        const res = await request(app)
+            .get('/api/users/not-an-id/role-log')
+            .set(authHeader(admin));
+
+        expect(res.status).toBe(400);
+        expect(res.body.message).toBe('Invalid user id.');
     });
 
     it('super_admin can cancel another user booking', async () => {
