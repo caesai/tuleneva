@@ -3,6 +3,7 @@
  * Оплаты онлайн нет: админ записывает перевод в общий котёл и может удалить платёж.
  */
 import { DEV_URL, getAuthHeaders } from '@/api/base.api.ts';
+import { readJsonError } from '@/api/requestJson.ts';
 
 const rentUrl = `${DEV_URL}/rent`;
 
@@ -13,14 +14,9 @@ const rentUrl = `${DEV_URL}/rent`;
  * @param fallback Фраза, если тела нет
  * @returns Строка для экрана
  */
-export const readRentError = async (response: Response, fallback: string): Promise<string> => {
-    try {
-        const data = await response.json() as { message?: string };
-        return data.message || fallback;
-    } catch {
-        return fallback;
-    }
-};
+export const readRentError = async (response: Response, fallback: string): Promise<string> => (
+    readJsonError(response, fallback)
+);
 
 /**
  * Свой журнал. Чужих платежей в ответе нет.

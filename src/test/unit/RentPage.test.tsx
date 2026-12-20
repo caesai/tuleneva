@@ -19,7 +19,6 @@ vi.mock('@/hooks/useAuth.ts', () => ({
 
 vi.mock('@/api/rent.api.ts', () => ({
     APIGetMyRent: vi.fn(),
-    readRentError: vi.fn(async () => 'ошибка'),
 }));
 
 const ownLedger: RentMeResponse = {
