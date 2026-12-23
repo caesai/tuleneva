@@ -11,6 +11,7 @@ import type { ContactMessageView } from '../../../shared/contactMessage.ts';
 const listMessages = vi.fn();
 const setRead = vi.fn();
 const deleteMessage = vi.fn();
+const replyMessage = vi.fn();
 
 vi.mock('@/api/contact.api.ts', async () => {
     const actual = await vi.importActual<typeof import('@/api/contact.api.ts')>('@/api/contact.api.ts');
@@ -19,6 +20,7 @@ vi.mock('@/api/contact.api.ts', async () => {
         APIListContactMessages: (...args: unknown[]) => listMessages(...args),
         APISetContactRead: (...args: unknown[]) => setRead(...args),
         APIDeleteContactMessage: (...args: unknown[]) => deleteMessage(...args),
+        APIReplyContactMessage: (...args: unknown[]) => replyMessage(...args),
     };
 });
 
@@ -34,6 +36,10 @@ const newer: ContactMessageView = {
     contact: '@guest',
     read: false,
     createdAt: '2026-06-01T21:30:00.000Z',
+    telegramLinked: false,
+    telegramUsername: null,
+    telegramFirstName: null,
+    thread: [],
 };
 
 const older: ContactMessageView = {
@@ -42,6 +48,18 @@ const older: ContactMessageView = {
     contact: null,
     read: true,
     createdAt: '2026-05-01T10:00:00.000Z',
+    telegramLinked: false,
+    telegramUsername: null,
+    telegramFirstName: null,
+    thread: [],
+};
+
+const linked: ContactMessageView = {
+    ...newer,
+    telegramLinked: true,
+    telegramUsername: 'guest',
+    telegramFirstName: 'Мария',
+    thread: [{ from: 'visitor', text: 'а вечером?', createdAt: '2026-06-01T22:00:00.000Z' }],
 };
 
 describe('AdminMessagesPage', () => {
@@ -49,6 +67,7 @@ describe('AdminMessagesPage', () => {
         listMessages.mockReset();
         setRead.mockReset();
         deleteMessage.mockReset();
+        replyMessage.mockReset();
     });
 
     it('shows messages newest first with Moscow time and an unread mark', async () => {
@@ -119,5 +138,60 @@ describe('AdminMessagesPage', () => {
             </MemoryRouter>,
         );
         expect(await screen.findByText('Сообщений пока нет.')).toBeInTheDocument();
+    });
+
+    it('shows a linked thread and sends a Telegram reply', async () => {
+        const user = userEvent.setup();
+        listMessages.mockResolvedValue(jsonResponse(200, {
+            messages: [linked],
+            unreadCount: 1,
+        }));
+        replyMessage.mockResolvedValue(jsonResponse(200, {
+            message: {
+                ...linked,
+                read: true,
+                thread: [
+                    ...linked.thread,
+                    { from: 'admin', text: 'да, можно', createdAt: '2026-06-01T22:05:00.000Z' },
+                ],
+            },
+        }));
+        render(
+            <MemoryRouter>
+                <AdminMessagesPage />
+            </MemoryRouter>,
+        );
+
+        expect(await screen.findByText('Telegram подключён')).toBeInTheDocument();
+        expect(screen.getByText('Мария (@guest)')).toBeInTheDocument();
+        expect(screen.getByText('а вечером?')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Ответить в Telegram' })).toBeInTheDocument();
+
+        await user.type(screen.getByRole('textbox', { name: 'Ответ в Telegram' }), 'да, можно');
+        await user.click(screen.getByRole('button', { name: 'Ответить в Telegram' }));
+        expect(replyMessage).toHaveBeenCalledWith('new', 'да, можно');
+        expect(await screen.findByText('да, можно')).toBeInTheDocument();
+        expect(screen.getByText('Студия')).toBeInTheDocument();
+    });
+
+    it('shows a delivery error and keeps the reply draft', async () => {
+        const user = userEvent.setup();
+        listMessages.mockResolvedValue(jsonResponse(200, {
+            messages: [linked],
+            unreadCount: 1,
+        }));
+        replyMessage.mockResolvedValue(jsonResponse(502, {
+            message: 'Не удалось доставить ответ в Telegram. Возможно, гость остановил бота.',
+        }));
+        render(
+            <MemoryRouter>
+                <AdminMessagesPage />
+            </MemoryRouter>,
+        );
+
+        await user.type(await screen.findByRole('textbox', { name: 'Ответ в Telegram' }), 'ответ');
+        await user.click(screen.getByRole('button', { name: 'Ответить в Telegram' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось доставить ответ в Telegram');
+        expect(screen.getByRole('textbox', { name: 'Ответ в Telegram' })).toHaveValue('ответ');
     });
 });

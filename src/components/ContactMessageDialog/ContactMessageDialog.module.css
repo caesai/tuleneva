@@ -7,6 +7,21 @@
     resize: vertical;
 }
 
+.hint {
+    margin: 0;
+    font-size: 13px;
+    line-height: 1.4;
+    color: #767676;
+}
+
+.telegramLink {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    box-sizing: border-box;
+}
+
 .honeypot {
     position: absolute;
     width: 1px;

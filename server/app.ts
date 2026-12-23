@@ -61,6 +61,8 @@ const notifyAfterResponse = (afterResponse: (() => Promise<unknown>) | undefined
  * @param {Function} [options.notifyAdmins]
  * @param {Function} [options.notifyUser] - Отправка сообщения пользователю (с таймаутом)
  * @param {Function} [options.notifyOwner] - Best-effort пинг super_admin о письме с главной. true, если дошло
+ * @param {string|null} [options.botUsername] - Имя бота для ссылки ответа гостю. Пусто — ссылку не отдаём
+ * @param {Function} [options.sendVisitorReply] - Сообщение гостю в Telegram. Ошибка доставки не глотается
  * @param {Function} [options.broadcastUpdate]
  * @param {Function|null} [options.sendMail] - Отправка писем; по умолчанию SMTP из env
  * @param {import('telegraf').Telegraf|null} [options.telegramBot] - Бот для webhook
@@ -78,6 +80,8 @@ const createApp = ({
     notifyAdmins = async (..._args: any[]) => {},
     notifyUser = async (..._args: any[]) => {},
     notifyOwner = async () => false,
+    botUsername = null,
+    sendVisitorReply = undefined,
     broadcastUpdate = (..._args: any[]) => {},
     sendMail = undefined,
     telegramBot = null,
@@ -251,6 +255,7 @@ app.use('/api/bookings', createBookingStatsRouter({
  * @route POST /api/contact
  * @route GET /api/contact/unread-count
  * @route GET /api/contact
+ * @route POST /api/contact/:id/reply
  * @route PATCH /api/contact/:id/read
  * @route DELETE /api/contact/:id
  */
@@ -258,6 +263,8 @@ app.use('/api/contact', createContactRouter({
     authenticateToken,
     verifyUserExists,
     notifyOwner,
+    botUsername,
+    sendVisitorReply,
 }));
 
 registerMusicHtmlRoutes(app, {

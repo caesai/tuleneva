@@ -108,10 +108,35 @@ describe('LandingScreen', () => {
         await user.click(screen.getByRole('button', { name: 'Отправить' }));
 
         expect(await screen.findByRole('status')).toHaveTextContent('Сообщение отправлено');
+        expect(screen.queryByRole('link', { name: 'Получить ответ в Telegram' })).not.toBeInTheDocument();
         expect(postContact).toHaveBeenCalledWith({
             message: 'Здравствуйте',
             contact: '@guest',
         });
+    });
+
+    it('offers a Telegram reply link after submit when the server returns one', async () => {
+        const user = userEvent.setup();
+        postContact.mockResolvedValue(jsonResponse(201, {
+            ok: true,
+            telegramReplyUrl: 'https://t.me/tuleneva25_bot?start=msg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        }));
+        render(
+            <MemoryRouter>
+                <LandingScreen />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', { name: 'Написать' }));
+        await user.type(screen.getByRole('textbox', { name: 'Сообщение' }), 'Здравствуйте');
+        await user.click(screen.getByRole('button', { name: 'Отправить' }));
+
+        expect(await screen.findByRole('status')).toHaveTextContent('Сообщение отправлено');
+        const link = screen.getByRole('link', { name: 'Получить ответ в Telegram' });
+        expect(link).toHaveAttribute(
+            'href',
+            'https://t.me/tuleneva25_bot?start=msg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        );
+        expect(screen.getByText(/Откройте бота и нажмите Start/)).toBeInTheDocument();
     });
 
     it('shows a rate-limit error from the server', async () => {
