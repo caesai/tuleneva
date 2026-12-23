@@ -18,6 +18,11 @@ import {
     moscowTodayTomorrow,
 } from './scheduleMessages';
 import { caughtLog } from '../caughtError';
+import {
+    attachContactTextHandler,
+    handleContactStart,
+    type ContactBotDeps,
+} from '../contact/contactBot';
 
 /**
  * Слоты дня для команд бота.
@@ -197,6 +202,7 @@ const threadReplyExtra = (ctx: { message?: unknown; callbackQuery?: unknown }) =
  * @param {string} [options.apiRoot]
  * @param {string} options.webAppBaseUrl - URL мини-приложения (кнопка Web App)
  * @param {string|null} [options.studioChatId]
+ * @param {ContactBotDeps} [options.contactBot] - Привязка писем с главной и переписка
  * @returns {import('telegraf').Telegraf}
  */
 const createBot = ({
@@ -204,11 +210,13 @@ const createBot = ({
     apiRoot = 'https://api.telegram.org',
     webAppBaseUrl = 'https://tuleneva25.ru',
     studioChatId = null,
+    contactBot = {},
 }: {
     botToken: string;
     apiRoot?: string;
     webAppBaseUrl?: string;
     studioChatId?: string | null;
+    contactBot?: ContactBotDeps;
 }) => {
     // apiRoot обязан заканчиваться на `/` (см. server/index.ts) — иначе PREFIX воркера
     // выпадает из URL и sendMessage получает 404 Not Found от Worker.
@@ -260,6 +268,10 @@ const createBot = ({
     };
 
     bot.start(async (ctx) => {
+        const payload = typeof ctx.startPayload === 'string' ? ctx.startPayload : '';
+        if (await handleContactStart(ctx, payload, contactBot)) {
+            return;
+        }
         await replyHere(
             ctx,
             'Расписание репетиционной студии «Тюленева 25».',
@@ -383,6 +395,8 @@ const createBot = ({
             await replyHere(ctx, 'Ошибка.');
         }
     });
+
+    attachContactTextHandler(bot, contactBot);
 
     return bot;
 };

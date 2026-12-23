@@ -1,10 +1,11 @@
 /**
  * @file Окно «написать студии» с главной.
  * Контакты владельца здесь не показываются: гость оставляет только свой, если хочет.
+ * После отправки можно открыть бота и получить ответ в Telegram.
  */
 import React, { useState } from 'react';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
-import { APIPostContact, readContactError } from '@/api/contact.api.ts';
+import { APIPostContact, readContactCreate, readContactError } from '@/api/contact.api.ts';
 import {
     CONTACT_MESSAGE_MAX_LENGTH,
     CONTACT_REPLY_CONTACT_MAX_LENGTH,
@@ -27,6 +28,7 @@ interface ContactMessageDialogProps {
 export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOpen, onClose }) => {
     const [sending, setSending] = useState(false);
     const [sent, setSent] = useState(false);
+    const [telegramReplyUrl, setTelegramReplyUrl] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
 
     const handleClose = () => {
@@ -34,6 +36,7 @@ export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOp
             return;
         }
         setSent(false);
+        setTelegramReplyUrl(null);
         setError(null);
         onClose();
     };
@@ -72,7 +75,15 @@ export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOp
                 setError(await readContactError(response, 'Не удалось отправить сообщение'));
                 return;
             }
+            let replyUrl: string | null = null;
+            try {
+                const created = await readContactCreate(response);
+                replyUrl = created.telegramReplyUrl ?? null;
+            } catch (err) {
+                console.error(err);
+            }
             form.reset();
+            setTelegramReplyUrl(replyUrl);
             setSent(true);
         } catch (err) {
             console.error(err);
@@ -85,7 +96,24 @@ export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOp
     return (
         <ModalPopup isOpen={isOpen} onClose={handleClose} title="Написать" titleId="contact-message-title">
             {sent ? (
-                <p className={ui.lead} role="status">Сообщение отправлено</p>
+                <div className={ui.stack}>
+                    <p className={ui.lead} role="status">Сообщение отправлено</p>
+                    {telegramReplyUrl ? (
+                        <>
+                            <p className={css.hint}>
+                                Откройте бота и нажмите Start — ответ студии придёт в Telegram.
+                            </p>
+                            <a
+                                className={`${ui.primary} ${css.telegramLink}`}
+                                href={telegramReplyUrl}
+                                target="_blank"
+                                rel="noreferrer"
+                            >
+                                Получить ответ в Telegram
+                            </a>
+                        </>
+                    ) : null}
+                </div>
             ) : (
                 <form className={ui.stack} onSubmit={handleSubmit} noValidate>
                     <p className={ui.lead}>Напишите студии. Ответим, если оставите контакт.</p>

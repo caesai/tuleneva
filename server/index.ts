@@ -20,7 +20,8 @@ import {
     sendTelegramMessage,
     DEFAULT_TIMEOUT_MS,
 } from './notifications/telegramNotify';
-import { createNotifyOwner } from './contact/notifyOwner';
+import { createNotifyOwner, createNotifyOwnerReceipts } from './contact/notifyOwner';
+import { parseBotUsername } from './contact/replyToken';
 import {
     createBot,
     startBotTransport,
@@ -112,6 +113,11 @@ const TELEGRAM_WEBHOOK_URL = (() => {
     return null;
 })();
 const miniAppUrl = 'https://t.me/tuleneva25_bot';
+/**
+ * Имя бота для ссылки «получить ответ в Telegram».
+ * TELEGRAM_BOT_USERNAME перекрывает имя из miniAppUrl. Пустое значение после разбора — ссылку не отдаём.
+ */
+const BOT_USERNAME = parseBotUsername(process.env.TELEGRAM_BOT_USERNAME) || parseBotUsername(miniAppUrl);
 
 if (TELEGRAM_WEBHOOK_SECRET) {
     console.log(
@@ -166,12 +172,42 @@ mongoose.connect(MONGO_URI)
     })
     .catch((err) => console.error('MongoDB connection failed:', err.message));
 
+/** Заполняется после создания бота: обработчики читают поля в момент апдейта. */
+const contactBot: {
+    notifyOwnerReceipts?: (text: string) => Promise<{ delivered: boolean; receipts: Array<{ chatId: number; messageId: number }> }>;
+    sendVisitor?: (chatId: number, text: string) => Promise<unknown>;
+} = {};
+
 const bot = createBot({
     botToken: BOT_TOKEN,
     apiRoot: TELEGRAM_API_ROOT,
     webAppBaseUrl: WEB_APP_BASE_URL,
     studioChatId: STUDIO_CHAT_ID,
+    contactBot,
 });
+
+/**
+ * Сообщение гостю с главной. Пустой ответ Telegram считается ошибкой доставки.
+ * @param chatId Личка гостя
+ * @param text Текст бота
+ * @returns Результат sendMessage
+ */
+const sendVisitorReply = async (chatId: number, text: string): Promise<unknown> => {
+    const sent = await sendTelegramMessage(bot, chatId, text, undefined, TELEGRAM_NOTIFY_TIMEOUT_MS);
+    if (sent == null) {
+        throw new Error('telegram send skipped');
+    }
+    return sent;
+};
+
+const notifyOwnerReceipts = createNotifyOwnerReceipts({
+    bot,
+    User,
+    timeoutMs: TELEGRAM_NOTIFY_TIMEOUT_MS,
+    chatId: CONTACT_CHAT_ID,
+});
+contactBot.notifyOwnerReceipts = notifyOwnerReceipts;
+contactBot.sendVisitor = sendVisitorReply;
 
 /**
  * Уведомляет админов в личный чат (параллельно, с таймаутом).
@@ -231,6 +267,8 @@ const app = createApp({
     notifyAdmins,
     notifyUser,
     notifyOwner,
+    botUsername: BOT_USERNAME,
+    sendVisitorReply,
     broadcastUpdate: publish,
     telegramBot: TELEGRAM_WEBHOOK_SECRET ? bot : null,
     telegramWebhookSecret: TELEGRAM_WEBHOOK_SECRET,

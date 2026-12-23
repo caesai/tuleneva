@@ -37,15 +37,77 @@
     min-width: 0;
 }
 
-.unread {
+.marks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.unread,
+.linked {
     align-self: flex-start;
     padding: 2px 8px;
     border-radius: 999px;
-    background: #111;
-    color: #fff;
     font-size: 12px;
     font-weight: 650;
     line-height: 1.4;
+}
+
+.unread {
+    background: #111;
+    color: #fff;
+}
+
+.linked {
+    background: #fff;
+    color: #767676;
+    border: 1px solid #e6e6e6;
+}
+
+.thread {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.threadAdmin,
+.threadGuest {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid #e6e6e6;
+    background: #fff;
+}
+
+.threadWho {
+    display: block;
+    margin: 0 0 4px;
+    font-size: 12px;
+    font-weight: 650;
+    color: #767676;
+}
+
+.threadText {
+    margin: 0;
+    font-size: 15px;
+    line-height: 1.45;
+    color: #111;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.reply {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.replyField {
+    min-height: 88px;
+    resize: vertical;
 }
 
 .text {

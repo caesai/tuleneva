@@ -3,7 +3,11 @@
  * В ответах гостю нет контактов владельца.
  */
 import { DEV_URL, getAuthHeaders } from '@/api/base.api.ts';
-import type { ContactListResponse, ContactMessageView } from '../../shared/contactMessage.ts';
+import type {
+    ContactCreateResponse,
+    ContactListResponse,
+    ContactMessageView,
+} from '../../shared/contactMessage.ts';
 
 /** Тело POST /api/contact. `website` — ловушка, человек её не заполняет. */
 export interface ContactCreateBody {
@@ -33,7 +37,7 @@ export const readContactError = async (
 /**
  * Отправляет письмо без входа.
  * @param body Текст, необязательный контакт и ловушка
- * @returns Ответ POST /api/contact. 201 `{ ok: true }`, 400 или 429 `{ message }`
+ * @returns Ответ POST /api/contact. 201 `{ ok: true, telegramReplyUrl? }`, 400 или 429 `{ message }`
  */
 export const APIPostContact = (body: ContactCreateBody): Promise<Response> => (
     fetch(`${DEV_URL}/contact`, {
@@ -42,6 +46,25 @@ export const APIPostContact = (body: ContactCreateBody): Promise<Response> => (
         body: JSON.stringify(body),
     })
 );
+
+/**
+ * Читает успех отправки. Ссылка на бота необязательна: без имени бота её нет.
+ * Чужое тело не считается успехом.
+ * @param response Успешный ответ
+ * @returns ok и необязательная ссылка
+ */
+export const readContactCreate = async (response: Response): Promise<ContactCreateResponse> => {
+    const data = await response.json() as Partial<ContactCreateResponse>;
+    if (!data || data.ok !== true) {
+        throw new Error('bad contact create');
+    }
+    if (data.telegramReplyUrl != null && typeof data.telegramReplyUrl !== 'string') {
+        throw new Error('bad contact create');
+    }
+    return data.telegramReplyUrl
+        ? { ok: true, telegramReplyUrl: data.telegramReplyUrl }
+        : { ok: true };
+};
 
 /** Ответ GET /api/contact/unread-count. */
 export interface ContactUnreadCount {
@@ -99,7 +122,13 @@ export const readContactList = async (response: Response): Promise<ContactListRe
         throw new Error('bad contact list');
     }
     return {
-        messages: data.messages,
+        messages: data.messages.map((item) => ({
+            ...item,
+            telegramLinked: Boolean(item.telegramLinked),
+            telegramUsername: item.telegramUsername ?? null,
+            telegramFirstName: item.telegramFirstName ?? null,
+            thread: Array.isArray(item.thread) ? item.thread : [],
+        })),
         unreadCount: data.unreadCount,
     };
 };
@@ -131,6 +160,20 @@ export const APIDeleteContactMessage = (id: string): Promise<Response> => (
 );
 
 /**
+ * Отправляет ответ гостю в Telegram.
+ * @param id Id письма
+ * @param text Текст ответа
+ * @returns Ответ POST /api/contact/:id/reply
+ */
+export const APIReplyContactMessage = (id: string, text: string): Promise<Response> => (
+    fetch(`${DEV_URL}/contact/${id}/reply`, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ text }),
+    })
+);
+
+/**
  * Достаёт обновлённое письмо из ответа PATCH.
  * @param response Успешный ответ
  * @returns Письмо
@@ -140,5 +183,11 @@ export const readContactMessage = async (response: Response): Promise<ContactMes
     if (!data?.message?.id) {
         throw new Error('bad contact message');
     }
-    return data.message;
+    return {
+        ...data.message,
+        telegramLinked: Boolean(data.message.telegramLinked),
+        telegramUsername: data.message.telegramUsername ?? null,
+        telegramFirstName: data.message.telegramFirstName ?? null,
+        thread: Array.isArray(data.message.thread) ? data.message.thread : [],
+    };
 };

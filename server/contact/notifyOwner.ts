@@ -20,6 +20,12 @@ interface NotifyOwnerOptions {
     chatId?: string | number | null;
 }
 
+/** Куда ушло уведомление: по этим id super_admin отвечает свайпом. */
+export interface OwnerNotifyReceipt {
+    chatId: number;
+    messageId: number;
+}
+
 /**
  * Текст пинга без parse_mode: письмо гостя не ломает разметку.
  * @param message Текст письма
@@ -35,6 +41,54 @@ export const formatContactPing = (message: string, contact?: string): string => 
 };
 
 /**
+ * Пинг, что гость открыл бота по ссылке из формы.
+ * @param message Исходный текст письма
+ * @param visitorLabel Имя или username гостя, если Telegram их отдал
+ * @returns Текст sendMessage
+ */
+export const formatContactLinkedPing = (message: string, visitorLabel?: string | null): string => {
+    const lines = ['Telegram подключён к сообщению с сайта'];
+    if (visitorLabel) {
+        lines.push('', `Гость: ${visitorLabel}`);
+    }
+    lines.push('', message, '', 'Ответьте на это сообщение, чтобы написать гостю.');
+    return lines.join('\n');
+};
+
+/**
+ * Пинг о продолжении переписки.
+ * @param text Текст гостя
+ * @returns Текст sendMessage
+ */
+export const formatContactFollowUpPing = (text: string): string => (
+    ['Новое сообщение в переписке с сайта', '', text, '', 'Ответьте на это сообщение, чтобы написать гостю.'].join('\n')
+);
+
+/**
+ * Подпись гостя для админки и пинга.
+ * @param username username без обязательного @
+ * @param firstName Имя из Telegram
+ * @returns Строка или null
+ */
+export const formatVisitorTelegramLabel = (
+    username?: string | null,
+    firstName?: string | null,
+): string | null => {
+    const name = firstName?.trim() || '';
+    const handle = username?.trim().replace(/^@/, '') || '';
+    if (name && handle) {
+        return `${name} (@${handle})`;
+    }
+    if (handle) {
+        return `@${handle}`;
+    }
+    if (name) {
+        return name;
+    }
+    return null;
+};
+
+/**
  * Кладёт chat id в набор без дублей. Пустое значение пропускает.
  * @param targets Уже собранные id
  * @param id Кандидат
@@ -47,12 +101,40 @@ const addChat = (targets: Map<string, string | number>, id: string | number | nu
 };
 
 /**
- * Пинг в личку. true — хотя бы одно сообщение ушло.
- * Сбой сети и пустой список получателей возвращают false и не бросают ошибку наружу.
- * @param options Бот, модель User и необязательный chat id
- * @returns Функция (текст) => дошло ли
+ * Читает message_id из ответа Telegram.
+ * @param sent Результат sendMessage
+ * @returns Число или null
  */
-export const createNotifyOwner = ({
+const readMessageId = (sent: unknown): number | null => {
+    if (!sent || typeof sent !== 'object' || !('message_id' in sent)) {
+        return null;
+    }
+    const messageId = (sent as { message_id?: unknown }).message_id;
+    return typeof messageId === 'number' && Number.isFinite(messageId) ? messageId : null;
+};
+
+/**
+ * Числовой chat id для записи уведомления.
+ * @param id Id получателя
+ * @returns Число или null
+ */
+const asChatId = (id: string | number): number | null => {
+    const value = typeof id === 'number' ? id : Number(id);
+    return Number.isFinite(value) ? value : null;
+};
+
+/** Итог рассылки владельцу: факт доставки и id сообщений для ответа свайпом. */
+export interface OwnerNotifyResult {
+    delivered: boolean;
+    receipts: OwnerNotifyReceipt[];
+}
+
+/**
+ * Собирает получателей и шлёт текст. Квитанция пишется только если есть message_id.
+ * @param options Бот, модель User и необязательный chat id
+ * @returns Функция (текст) => доставка и квитанции
+ */
+export const createNotifyOwnerReceipts = ({
     bot,
     User,
     timeoutMs = DEFAULT_TIMEOUT_MS,
@@ -61,9 +143,9 @@ export const createNotifyOwner = ({
     /**
      * Шлёт текст владельцу.
      * @param text Уже собранный пинг
-     * @returns true, если Telegram принял хотя бы одну отправку
+     * @returns Доставлено ли хотя бы в один чат и id сообщений
      */
-    return async (text: string): Promise<boolean> => {
+    return async (text: string): Promise<OwnerNotifyResult> => {
         const targets = new Map<string, string | number>();
         addChat(targets, chatId);
         try {
@@ -76,23 +158,51 @@ export const createNotifyOwner = ({
         }
 
         if (!bot?.telegram || targets.size === 0) {
-            return false;
+            return { delivered: false, receipts: [] };
         }
 
-        const results = await Promise.allSettled(
+        const receipts: OwnerNotifyReceipt[] = [];
+        let delivered = false;
+        await Promise.allSettled(
             [...targets.values()].map(async (id) => {
                 try {
                     const sent = await sendTelegramMessage(bot, id, text, undefined, timeoutMs);
-                    return sent != null;
+                    if (sent == null) {
+                        return;
+                    }
+                    delivered = true;
+                    const messageId = readMessageId(sent);
+                    const numericChatId = asChatId(id);
+                    if (messageId != null && numericChatId != null) {
+                        receipts.push({ chatId: numericChatId, messageId });
+                    }
                 } catch (err) {
                     console.error(
                         `Failed to send contact ping to ${id}:`,
                         formatNotifyError(err),
                     );
-                    return false;
                 }
             }),
         );
-        return results.some((result) => result.status === 'fulfilled' && result.value === true);
+        return { delivered, receipts };
+    };
+};
+
+/**
+ * Пинг в личку. true — хотя бы одно сообщение ушло.
+ * Сбой сети и пустой список получателей возвращают false и не бросают ошибку наружу.
+ * @param options Бот, модель User и необязательный chat id
+ * @returns Функция (текст) => дошло ли
+ */
+export const createNotifyOwner = (options: NotifyOwnerOptions) => {
+    const sendReceipts = createNotifyOwnerReceipts(options);
+    /**
+     * Шлёт текст владельцу.
+     * @param text Уже собранный пинг
+     * @returns true, если Telegram принял хотя бы одну отправку
+     */
+    return async (text: string): Promise<boolean> => {
+        const result = await sendReceipts(text);
+        return result.delivered;
     };
 };
