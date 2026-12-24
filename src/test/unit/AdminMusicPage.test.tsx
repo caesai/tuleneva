@@ -1,7 +1,7 @@
 /**
  * @file Публикация музыки открыта админу и закрыта от участника.
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -14,6 +14,7 @@ import {
     setCollectionTracks,
 } from '@/api/music.api.ts';
 import { prepareCoverFile } from '@/music/prepareCover.ts';
+import { clearDraftCoverThumbCache } from '@/pages/AdminMusicPage/draftCoverThumb.ts';
 
 const auth = vi.hoisted(() => ({
     isAdmin: true,
@@ -64,6 +65,16 @@ describe('AdminMusicPage', () => {
     beforeEach(() => {
         auth.isAdmin = true;
         auth.isLoading = false;
+        clearDraftCoverThumbCache();
+        vi.mocked(fetchTrackBlob).mockReset();
+        vi.mocked(fetchManageTracks).mockReset();
+        vi.mocked(fetchManageTracks).mockResolvedValue([]);
+        vi.mocked(fetchManageCollections).mockReset();
+        vi.mocked(fetchManageCollections).mockResolvedValue([]);
+    });
+
+    afterEach(() => {
+        clearDraftCoverThumbCache();
     });
 
     it('участнику не показывает форму', () => {
@@ -171,7 +182,7 @@ describe('AdminMusicPage', () => {
         });
         expect(fetchTrackBlob).toHaveBeenCalledWith('/api/music/tracks/t1/thumb?v=2');
         draft.unmount();
-        expect(revoke).toHaveBeenCalledWith('blob:draft-cover');
+        expect(revoke).not.toHaveBeenCalledWith('blob:draft-cover');
 
         vi.mocked(fetchTrackBlob).mockClear();
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
@@ -196,6 +207,65 @@ describe('AdminMusicPage', () => {
         expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/music/tracks/t2/thumb?v=4');
         expect(fetchTrackBlob).not.toHaveBeenCalled();
         revoke.mockRestore();
+    });
+
+    it('повторно не качает ту же обложку черновика и качает новую версию', async () => {
+        vi.mocked(fetchTrackBlob).mockImplementation(async (path: string) => `blob:${path}`);
+        const draftTrack = {
+            id: 't1',
+            title: 'Ночь',
+            credits: 'Север',
+            description: null,
+            hasCover: true,
+            coverVersion: 2,
+            audioVersion: 1,
+            publishedAt: null,
+            status: 'draft' as const,
+        };
+        vi.mocked(fetchManageTracks).mockResolvedValue([draftTrack]);
+        const user = userEvent.setup();
+        const first = render(
+            <MemoryRouter>
+                <AdminMusicPage />
+            </MemoryRouter>,
+        );
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=2');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(1);
+
+        await user.click(screen.getByRole('tab', { name: 'Альбомы' }));
+        expect(await screen.findByText('Пока нет альбомов.')).toBeInTheDocument();
+        await user.click(screen.getByRole('tab', { name: 'Треки' }));
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=2');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(1);
+
+        first.unmount();
+        const second = render(
+            <MemoryRouter>
+                <AdminMusicPage />
+            </MemoryRouter>,
+        );
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=2');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(1);
+
+        vi.mocked(fetchManageTracks).mockResolvedValue([{ ...draftTrack, coverVersion: 3 }]);
+        second.unmount();
+        render(
+            <MemoryRouter>
+                <AdminMusicPage />
+            </MemoryRouter>,
+        );
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=3');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(2);
+        expect(fetchTrackBlob).toHaveBeenLastCalledWith('/api/music/tracks/t1/thumb?v=3');
+        expect(document.querySelector('img')?.getAttribute('src')).not.toBe('blob:/api/music/tracks/t1/thumb?v=2');
     });
 
     it('показывает русскую ошибку, если фото не открылось', async () => {

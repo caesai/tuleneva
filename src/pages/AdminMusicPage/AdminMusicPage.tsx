@@ -42,6 +42,7 @@ import { LibrarySkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { useAuth } from '@/hooks/useAuth.ts';
 import type { IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
+import { loadDraftCoverThumb, peekDraftCoverThumb } from '@/pages/AdminMusicPage/draftCoverThumb.ts';
 import css from './AdminMusicPage.module.css';
 
 type LibraryTab = 'tracks' | 'albums' | 'playlists';
@@ -116,33 +117,36 @@ const ThumbFrame: React.FC<{ src: string | null }> = ({ src }) => (
 
 /**
  * Обложка в списке. Опубликованная — прямой URL с `?v=`.
- * Черновик `<img>` не посылает JWT, поэтому байты качаются с токеном и живут в object URL.
+ * Черновик `<img>` не посылает JWT, поэтому байты качаются с токеном.
+ * Повтор того же `?v=` берёт уже скачанный blob; новая версия — новый запрос.
  * @param props.src Адрес обложки или null
  * @param props.draft Черновик: нужен токен
  * @returns Квадрат
  */
 const CoverThumb: React.FC<{ src: string | null; draft: boolean }> = ({ src, draft }) => {
-    const [blobUrl, setBlobUrl] = useState<string | null>(null);
+    const [blobUrl, setBlobUrl] = useState<string | null>(
+        () => (draft && src ? peekDraftCoverThumb(src) : null),
+    );
 
     useEffect(() => {
         if (!draft || !src) {
+            setBlobUrl(null);
+            return undefined;
+        }
+        const cached = peekDraftCoverThumb(src);
+        if (cached) {
+            setBlobUrl(cached);
             return undefined;
         }
         let active = true;
-        let objectUrl: string | null = null;
-        void fetchTrackBlob(src).then((url) => {
-            if (!active) {
-                URL.revokeObjectURL(url);
-                return;
+        setBlobUrl(null);
+        void loadDraftCoverThumb(src).then((url) => {
+            if (active) {
+                setBlobUrl(url);
             }
-            objectUrl = url;
-            setBlobUrl(url);
         }).catch(() => undefined);
         return () => {
             active = false;
-            if (objectUrl) {
-                URL.revokeObjectURL(objectUrl);
-            }
         };
     }, [draft, src]);
 
