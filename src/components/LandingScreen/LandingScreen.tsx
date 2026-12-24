@@ -45,11 +45,17 @@ const orbitLinks = (): OrbitLink[] => {
     ];
 };
 
+interface LandingScreenProps {
+    /** Идёт проверка `?invite=`, пока модалка ещё не открыта */
+    inviteChecking?: boolean;
+}
+
 /**
  * Главный экран без прокрутки. Значки крутятся вокруг логотипа и не сдвигают его.
+ * @param props.inviteChecking Показать статус проверки приглашения
  * @returns Экран
  */
-export const LandingScreen: React.FC = () => {
+export const LandingScreen: React.FC<LandingScreenProps> = ({ inviteChecking = false }) => {
     const [isContactOpen, setIsContactOpen] = useState(false);
     usePageMeta(LANDING_PAGE_META);
 
@@ -74,6 +80,9 @@ export const LandingScreen: React.FC = () => {
     return (
         <>
             <div className={css.screen}>
+                {inviteChecking ? (
+                    <p className={css.inviteStatus} role="status">Проверяем приглашение…</p>
+                ) : null}
                 <div className={css.hero}>
                     <Loader fullScreen={false} logoClassName={css.heroLogo} />
                     <nav className={css.orbit} aria-label="Ссылки студии">

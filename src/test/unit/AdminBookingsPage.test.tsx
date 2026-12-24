@@ -87,6 +87,7 @@ describe('AdminBookingsPage', () => {
         );
 
         expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
+        expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument();
         expect(screen.queryByText(/Часы и сессии, которые ещё стоят в расписании/)).not.toBeInTheDocument();
         expect(screen.queryByText(/Взнос за аренду от этих цифр не меняется/)).not.toBeInTheDocument();
         const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
@@ -124,6 +125,43 @@ describe('AdminBookingsPage', () => {
         await user.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
         await screen.findByRole('heading', { name: 'ноябрь 2026' });
         expect(APIGetBookingStats).toHaveBeenCalledWith('2026-11');
+    });
+
+    it('на первой загрузке держит скелет и не пишет Загрузка', async () => {
+        let finish: (value: Response) => void = () => {};
+        vi.mocked(APIGetBookingStats).mockReturnValue(new Promise<Response>((resolve) => {
+            finish = resolve;
+        }));
+        render(
+            <MemoryRouter>
+                <AdminBookingsPage />
+            </MemoryRouter>,
+        );
+        expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument();
+        expect(await screen.findByLabelText('Загрузка броней')).toBeInTheDocument();
+        finish(jsonResponse(december));
+        expect(await screen.findByRole('region', { name: 'Итоги месяца' })).toBeInTheDocument();
+    });
+
+    it('при смене месяца оставляет прошлые цифры на экране', async () => {
+        const user = userEvent.setup();
+        let finish: (value: Response) => void = () => {};
+        vi.mocked(APIGetBookingStats)
+            .mockImplementationOnce(async () => jsonResponse(december))
+            .mockImplementationOnce(() => new Promise<Response>((resolve) => {
+                finish = resolve;
+            }));
+        render(
+            <MemoryRouter>
+                <AdminBookingsPage />
+            </MemoryRouter>,
+        );
+        expect(await screen.findByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
+        await user.click(screen.getByRole('button', { name: 'Следующий месяц' }));
+        expect(screen.getByRole('heading', { name: 'декабрь 2026' })).toBeInTheDocument();
+        expect(screen.getByText('4 часа')).toBeInTheDocument();
+        finish(jsonResponse(emptyMonth('2027-01')));
+        expect(await screen.findByRole('heading', { name: 'январь 2027' })).toBeInTheDocument();
     });
 
     it('shows the server error and does not invent an empty month', async () => {

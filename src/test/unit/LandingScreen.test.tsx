@@ -175,4 +175,35 @@ describe('LandingScreen', () => {
         finish(jsonResponse(201, { ok: true }));
         expect(await screen.findByRole('status')).toHaveTextContent('Сообщение отправлено');
     });
+
+    it('не отправляет письмо дважды в одном тике', async () => {
+        const user = userEvent.setup();
+        let finish: (response: Response) => void = () => {};
+        postContact.mockReturnValue(new Promise<Response>((resolve) => {
+            finish = resolve;
+        }));
+        render(
+            <MemoryRouter>
+                <LandingScreen />
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', { name: 'Написать' }));
+        await user.type(screen.getByRole('textbox', { name: 'Сообщение' }), 'дважды');
+        const form = screen.getByRole('dialog').querySelector('form');
+        expect(form).not.toBeNull();
+        form!.requestSubmit();
+        form!.requestSubmit();
+        expect(postContact).toHaveBeenCalledTimes(1);
+        finish(jsonResponse(201, { ok: true }));
+        expect(await screen.findByRole('status')).toHaveTextContent('Сообщение отправлено');
+    });
+
+    it('показывает статус проверки приглашения', () => {
+        render(
+            <MemoryRouter>
+                <LandingScreen inviteChecking />
+            </MemoryRouter>,
+        );
+        expect(screen.getByRole('status')).toHaveTextContent('Проверяем приглашение…');
+    });
 });

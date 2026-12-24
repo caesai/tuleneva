@@ -89,6 +89,7 @@ describe('AdminRoute', () => {
         );
 
         expect(screen.queryByText('Secret admin')).not.toBeInTheDocument();
+        expect(screen.getByAltText('Tuleneva 25')).toBeInTheDocument();
     });
 
     it('уводит обычного admin с ящика писем на /admin', () => {

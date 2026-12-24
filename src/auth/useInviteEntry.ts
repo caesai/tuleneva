@@ -37,7 +37,7 @@ export interface UseLandingInviteParams {
  * Валидация ?invite= / tgWebAppStartParam и применение через registerWithInvite.
  * Разметку модалки оставляет страница.
  * @param params - Сессия, Telegram-флаг и колбэки
- * @returns Состояние модалки и submit
+ * @returns Состояние модалки, проверки ссылки и submit
  */
 export const useLandingInvite = (params: UseLandingInviteParams) => {
     const {
@@ -54,6 +54,8 @@ export const useLandingInvite = (params: UseLandingInviteParams) => {
     const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
     const [inviteCode, setInviteCode] = useState<string | null>(null);
     const [inviteLoading, setInviteLoading] = useState(false);
+    const inviteSubmitLock = useRef(false);
+    const [inviteChecking, setInviteChecking] = useState(false);
     const [inviteAllowedProviders, setInviteAllowedProviders] = useState<TAuthProvider[]>([]);
     const [webFirstName, setWebFirstName] = useState('');
     const [webLastName, setWebLastName] = useState('');
@@ -71,13 +73,19 @@ export const useLandingInvite = (params: UseLandingInviteParams) => {
 
     useEffect(() => {
         const code = readInviteCodeFromSearchParams(searchParams);
+        if (code && isLoading) {
+            setInviteChecking(true);
+            return;
+        }
         if (code && !isLoading) {
             if (shouldSkipLandingInvite({ isAuthenticated, user })) {
                 clearInviteParams();
+                setInviteChecking(false);
                 return;
             }
 
             setInviteCode(code);
+            setInviteChecking(true);
             APIValidateInvite(code).then(async (res) => {
                 const data = await res.json() as IInviteValidateResponse;
                 if (data.valid) {
@@ -89,16 +97,22 @@ export const useLandingInvite = (params: UseLandingInviteParams) => {
                 }
             }).catch(() => {
                 showToast('Не удалось проверить ссылку-приглашение.', 'error');
+            }).finally(() => {
+                setInviteChecking(false);
             });
+        } else if (!code) {
+            setInviteChecking(false);
         }
     }, [isLoading, isAuthenticated, user, searchParams, clearInviteParams, showToast]);
 
     const handleInviteRequestAccess = useCallback(async () => {
         if (!inviteCode) return;
+        if (inviteSubmitLock.current || inviteLoading) return;
         if (showWebInviteForm && !webFirstName.trim()) {
             showToast('Укажите имя для регистрации.', 'error');
             return;
         }
+        inviteSubmitLock.current = true;
         setInviteLoading(true);
         try {
             if (showWebInviteForm) {
@@ -123,10 +137,12 @@ export const useLandingInvite = (params: UseLandingInviteParams) => {
             console.error('Invite request access failed:', err);
             showToast('Не удалось отправить запрос. Ссылка может быть уже использована.', 'error');
         } finally {
+            inviteSubmitLock.current = false;
             setInviteLoading(false);
         }
     }, [
         inviteCode,
+        inviteLoading,
         registerWithInvite,
         showToast,
         clearInviteParams,
@@ -140,6 +156,7 @@ export const useLandingInvite = (params: UseLandingInviteParams) => {
         isInviteModalOpen,
         setIsInviteModalOpen,
         inviteLoading,
+        inviteChecking,
         webFirstName,
         setWebFirstName,
         webLastName,

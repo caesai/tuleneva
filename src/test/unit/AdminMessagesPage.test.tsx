@@ -138,6 +138,7 @@ describe('AdminMessagesPage', () => {
             unreadCount: 1,
         }));
         renderInbox();
+        expect(screen.queryByText('Загрузка...')).not.toBeInTheDocument();
 
         const items = await screen.findAllByRole('listitem');
         expect(items[0]).toHaveTextContent('Можно в субботу?');

@@ -93,10 +93,19 @@ vi.mock('@/hooks/useToast.ts', () => ({
 }));
 
 import App from '@/App.tsx';
+import { APIValidateInvite } from '@/api/user.api.ts';
 
 describe('App invite flow', () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        vi.mocked(APIValidateInvite).mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                valid: true,
+                allowedProviders: ['web'],
+            }),
+        } as Response);
+        registerWithInvite.mockResolvedValue(undefined);
     });
 
     it('shows web invite form and submits with provider web', async () => {
@@ -116,6 +125,37 @@ describe('App invite flow', () => {
                 'test-code',
                 expect.objectContaining({ firstName: 'Alice' }),
             );
+        });
+    });
+
+    it('отправляет веб-инвайт по Enter в поле имени', async () => {
+        const user = userEvent.setup();
+        render(<App />);
+        await waitFor(() => {
+            expect(screen.getByPlaceholderText(/имя/i)).toBeInTheDocument();
+        });
+        await user.type(screen.getByPlaceholderText(/имя/i), 'Alice{Enter}');
+        await waitFor(() => {
+            expect(registerWithInvite).toHaveBeenCalledWith(
+                'test-code',
+                expect.objectContaining({ firstName: 'Alice' }),
+            );
+        });
+    });
+
+    it('пока проверяет ссылку, показывает статус', async () => {
+        let finish: (value: Response) => void = () => {};
+        vi.mocked(APIValidateInvite).mockReturnValue(new Promise<Response>((resolve) => {
+            finish = resolve;
+        }));
+        render(<App />);
+        expect(await screen.findByRole('status')).toHaveTextContent('Проверяем приглашение…');
+        finish({
+            ok: true,
+            json: async () => ({ valid: true, allowedProviders: ['web'] }),
+        } as Response);
+        await waitFor(() => {
+            expect(screen.getByPlaceholderText(/имя/i)).toBeInTheDocument();
         });
     });
 });

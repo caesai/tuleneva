@@ -6,8 +6,9 @@ import React from 'react';
 import { Link } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { useAuth } from '@/hooks/useAuth.ts';
-import ui from '@/theme/ui.module.css';
 import { MusicStatsSection } from './MusicStatsSection.tsx';
+import { StatsSkeleton } from '@/components/Skeleton/layouts.tsx';
+import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import css from './AdminStatsPage.module.css';
 
 /**
@@ -22,7 +23,7 @@ export const AdminStatsPage: React.FC = () => {
             <main className={css.page}>
                 <AppHeader title="Статистика" backTo="/admin" backLabel="К разделам" />
                 <div className={css.shell}>
-                    <p className={ui.lead}>Загрузка…</p>
+                    <SkeletonSlot pending label="Загрузка статистики" skeleton={<StatsSkeleton />} />
                 </div>
             </main>
         );

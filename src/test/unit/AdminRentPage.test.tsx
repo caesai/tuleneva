@@ -143,6 +143,7 @@ describe('AdminRentPage', () => {
         );
 
         expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
+        expect(screen.queryByText('Загрузка…')).not.toBeInTheDocument();
         const totals = await screen.findByRole('region', { name: 'Итоги месяца' });
         expect(within(totals).getByText('4 000 ₽ из 50 000 ₽')).toBeInTheDocument();
         expect(within(totals).getByText('Доход 0 ₽')).toBeInTheDocument();

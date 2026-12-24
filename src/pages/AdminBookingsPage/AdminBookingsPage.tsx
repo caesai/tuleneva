@@ -7,6 +7,8 @@ import React, { useEffect, useState } from 'react';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { ClockIcon, SessionsIcon } from '@/components/Icons/Icons.tsx';
 import { APIGetBookingStats } from '@/api/bookings.api.ts';
+import { BookingsAdminSkeleton } from '@/components/Skeleton/layouts.tsx';
+import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { requestJson } from '@/api/requestJson.ts';
 import { rehearsalTypeChipClass } from '@/theme/rehearsalChips.ts';
 import type { TRehearsalType } from '@/types/timetable.types.ts';
@@ -150,7 +152,9 @@ export const AdminBookingsPage: React.FC = () => {
             <AppHeader title="Брони" backTo="/admin" backLabel="К разделам" />
             <div className={css.shell}>
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
-                {loading && !stats ? <p className={ui.lead}>Загрузка…</p> : null}
+                {loading && !stats ? (
+                    <SkeletonSlot pending label="Загрузка броней" skeleton={<BookingsAdminSkeleton />} />
+                ) : null}
                 {stats ? (
                     <>
                         <section className={css.summary} aria-label="Итоги месяца">
