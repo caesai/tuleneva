@@ -1,7 +1,7 @@
 /**
  * @file Подписка на общий WebSocket из {@link WebSocketProvider}.
  */
-import { useEffect, useRef, useState, useContext } from 'react';
+import { useEffect, useRef, useContext } from 'react';
 import type { IHour } from '@/types/timetable.types';
 import { WebSocketContext } from '@/contexts/WebSocketContextDefinition.ts';
 
@@ -57,6 +57,8 @@ interface UseWebSocketReturn {
 
 /**
  * Подписка на общее WebSocket-соединение приложения.
+ * Сообщения доходят через `onMessage` и не пишутся в state хука:
+ * иначе любое событие студии перерисовывает потребителя.
  *
  * @param options - Параметры подписки
  * @returns Состояние соединения и методы
@@ -64,7 +66,7 @@ interface UseWebSocketReturn {
 export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketReturn => {
     const { onMessage } = options;
     const ctx = useContext(WebSocketContext);
-    const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null);
+    const lastMessageRef = useRef<WebSocketMessage | null>(null);
     const onMessageRef = useRef(onMessage);
 
     useEffect(() => {
@@ -76,7 +78,7 @@ export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketRet
             return;
         }
         return ctx.subscribe((message) => {
-            setLastMessage(message);
+            lastMessageRef.current = message;
             onMessageRef.current?.(message);
         });
     }, [ctx]);
@@ -87,7 +89,7 @@ export const useWebSocket = (options: UseWebSocketOptions = {}): UseWebSocketRet
 
     return {
         isConnected: ctx.isConnected,
-        lastMessage: lastMessage ?? ctx.lastMessage,
+        lastMessage: lastMessageRef.current,
         reconnect: ctx.reconnect,
     };
 };
