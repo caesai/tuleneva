@@ -200,7 +200,7 @@ Node 20 (см. `.node-version`). Integration-тесты используют in-
 | DELETE | `/api/rent/admin/charges/:userId/:month/payments/:paymentId` | Удалить старую отметку в начислении. Котёл пересчитывается |
 | POST | `/api/rent/admin/reset` | Очистить журнал `{ confirm: true }`: платежи и участники. Цели остаются |
 | POST | `/api/contact` | Письмо с главной без входа: `{ message, contact?, website? }`. Заполненное `website` — 201 без записи и без Telegram. Сначала MongoDB. При известном имени бота в ответе есть `telegramReplyUrl` |
-| GET | `/api/contact/unread-count` | Только `{ unreadCount }`. Только `super_admin`. Для точки на `/app`, без тел писем |
+| GET | `/api/contact/unread-count` | Только `{ unreadCount }`. Только `super_admin`. Для точки на `/app` и числа на плитке `/admin`, без тел писем |
 | GET | `/api/contact` | Письма, новые сверху, и `unreadCount`. Только `super_admin` |
 | POST | `/api/contact/:id/reply` | `{ text }`. Ответ гостю в Telegram через бота. Только `super_admin`. Без привязки Telegram — 409 |
 | PATCH | `/api/contact/:id/read` | `{ read: true\|false }`. Только `super_admin` |

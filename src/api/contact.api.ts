@@ -72,7 +72,7 @@ export interface ContactUnreadCount {
 }
 
 /**
- * Число непрочитанных для точки на /app. Тексты писем не приходят.
+ * Число непрочитанных для точки на /app и плитки /admin. Тексты писем не приходят.
  * @returns Ответ GET /api/contact/unread-count. 401 без сессии, 403 не super_admin
  */
 export const APIUnreadContactCount = (): Promise<Response> => (

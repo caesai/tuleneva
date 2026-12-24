@@ -135,6 +135,10 @@ const signIn = async (page: Page, role: 'admin' | 'super_admin' | 'user') => {
             await json({ collections: [] });
             return;
         }
+        if (path === '/api/contact/unread-count') {
+            await json({ unreadCount: role === 'super_admin' ? 2 : 0 });
+            return;
+        }
         if (path === '/api/contact' && route.request().method() === 'GET') {
             const unread = role === 'super_admin' ? 2 : 0;
             await json({

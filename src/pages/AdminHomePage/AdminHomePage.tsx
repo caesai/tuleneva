@@ -7,7 +7,8 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { CalendarIcon, ChartIcon, MailIcon, MusicNoteIcon, PeopleIcon, RentIcon } from '@/components/Icons/Icons.tsx';
-import { APIListContactMessages, readContactList } from '@/api/contact.api.ts';
+import { APIUnreadContactCount, readUnreadCount, type ContactUnreadCount } from '@/api/contact.api.ts';
+import { requestJson } from '@/api/requestJson.ts';
 import { useAuth } from '@/hooks/useAuth.ts';
 import css from './AdminHomePage.module.css';
 
@@ -73,21 +74,24 @@ export const AdminHomePage: React.FC = () => {
         }
         let cancelled = false;
         /**
-         * Считает непрочитанные. Сбой не прячет плитку.
+         * Считает непрочитанные без списка писем. Сбой не прячет плитку.
          */
         const loadUnread = async () => {
-            try {
-                const response = await APIListContactMessages();
-                if (!response.ok || cancelled) {
-                    return;
-                }
-                const data = await readContactList(response);
-                if (!cancelled) {
-                    setUnreadCount(data.unreadCount);
-                }
-            } catch (err) {
-                console.error(err);
+            const result = await requestJson<ContactUnreadCount>(
+                () => APIUnreadContactCount(),
+                'Не удалось посчитать сообщения',
+                { readSuccess: readUnreadCount },
+            );
+            if (cancelled) {
+                return;
             }
+            if (!result.ok) {
+                if (result.cause !== undefined) {
+                    console.error(result.cause);
+                }
+                return;
+            }
+            setUnreadCount(result.data.unreadCount);
         };
         void loadUnread();
         return () => {
