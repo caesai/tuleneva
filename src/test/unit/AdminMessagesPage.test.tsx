@@ -1,6 +1,8 @@
 /**
  * @file Ящик /admin/messages: новые сверху, отметка и удаление.
+ * Набор ответа в одном письме не перерисовывает остальные карточки.
  */
+import { Profiler, type ComponentProps } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -12,6 +14,7 @@ const listMessages = vi.fn();
 const setRead = vi.fn();
 const deleteMessage = vi.fn();
 const replyMessage = vi.fn();
+const cardCommits = vi.hoisted(() => ({ byId: {} as Record<string, number> }));
 
 vi.mock('@/api/contact.api.ts', async () => {
     const actual = await vi.importActual<typeof import('@/api/contact.api.ts')>('@/api/contact.api.ts');
@@ -21,6 +24,31 @@ vi.mock('@/api/contact.api.ts', async () => {
         APISetContactRead: (...args: unknown[]) => setRead(...args),
         APIDeleteContactMessage: (...args: unknown[]) => deleteMessage(...args),
         APIReplyContactMessage: (...args: unknown[]) => replyMessage(...args),
+    };
+});
+
+vi.mock('@/pages/AdminMessagesPage/AdminMessageCard.tsx', async () => {
+    const actual = await vi.importActual<typeof import('@/pages/AdminMessagesPage/AdminMessageCard.tsx')>(
+        '@/pages/AdminMessagesPage/AdminMessageCard.tsx',
+    );
+    /**
+     * Считает коммиты одной карточки, не подменяя её разметку.
+     * @param props Пропсы настоящей карточки
+     * @returns Карточка внутри Profiler
+     */
+    const CountingCard = (props: ComponentProps<typeof actual.AdminMessageCard>) => (
+        <Profiler
+            id={props.item.id}
+            onRender={() => {
+                cardCommits.byId[props.item.id] = (cardCommits.byId[props.item.id] ?? 0) + 1;
+            }}
+        >
+            <actual.AdminMessageCard {...props} />
+        </Profiler>
+    );
+    return {
+        ...actual,
+        AdminMessageCard: CountingCard,
     };
 });
 
@@ -62,12 +90,46 @@ const linked: ContactMessageView = {
     thread: [{ from: 'visitor', text: 'а вечером?', createdAt: '2026-06-01T22:00:00.000Z' }],
 };
 
+const linkedOlder: ContactMessageView = {
+    ...older,
+    id: 'old-linked',
+    read: false,
+    telegramLinked: true,
+    telegramUsername: 'ivan',
+    telegramFirstName: 'Иван',
+    thread: [],
+};
+
+/**
+ * Рендерит ящик в MemoryRouter.
+ * @returns Результат render
+ */
+const renderInbox = (): ReturnType<typeof render> => render(
+    <MemoryRouter>
+        <AdminMessagesPage />
+    </MemoryRouter>,
+);
+
+/**
+ * Поле ответа внутри карточки с этим текстом письма.
+ * @param messageText Текст письма
+ * @returns Textarea ответа
+ */
+const replyBoxFor = (messageText: string): HTMLElement => {
+    const card = screen.getByText(messageText).closest('li');
+    if (!card) {
+        throw new Error(`no card for ${messageText}`);
+    }
+    return within(card).getByRole('textbox', { name: 'Ответ в Telegram' });
+};
+
 describe('AdminMessagesPage', () => {
     beforeEach(() => {
         listMessages.mockReset();
         setRead.mockReset();
         deleteMessage.mockReset();
         replyMessage.mockReset();
+        cardCommits.byId = {};
     });
 
     it('shows messages newest first with Moscow time and an unread mark', async () => {
@@ -75,11 +137,7 @@ describe('AdminMessagesPage', () => {
             messages: [newer, older],
             unreadCount: 1,
         }));
-        render(
-            <MemoryRouter>
-                <AdminMessagesPage />
-            </MemoryRouter>,
-        );
+        renderInbox();
 
         const items = await screen.findAllByRole('listitem');
         expect(items[0]).toHaveTextContent('Можно в субботу?');
@@ -111,11 +169,7 @@ describe('AdminMessagesPage', () => {
             message: { ...newer, read: true },
         }));
         deleteMessage.mockResolvedValue(jsonResponse(204, null));
-        render(
-            <MemoryRouter>
-                <AdminMessagesPage />
-            </MemoryRouter>,
-        );
+        renderInbox();
 
         await user.click(await screen.findByRole('button', { name: 'Отметить прочитанным' }));
         expect(setRead).toHaveBeenCalledWith('new', true);
@@ -132,12 +186,15 @@ describe('AdminMessagesPage', () => {
 
     it('shows an empty inbox', async () => {
         listMessages.mockResolvedValue(jsonResponse(200, { messages: [], unreadCount: 0 }));
-        render(
-            <MemoryRouter>
-                <AdminMessagesPage />
-            </MemoryRouter>,
-        );
+        renderInbox();
         expect(await screen.findByText('Сообщений пока нет.')).toBeInTheDocument();
+    });
+
+    it('shows a load error', async () => {
+        listMessages.mockResolvedValue(jsonResponse(500, { message: 'Не удалось загрузить сообщения' }));
+        renderInbox();
+        expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить сообщения');
+        expect(screen.queryByText('Сообщений пока нет.')).not.toBeInTheDocument();
     });
 
     it('shows a linked thread and sends a Telegram reply', async () => {
@@ -156,11 +213,7 @@ describe('AdminMessagesPage', () => {
                 ],
             },
         }));
-        render(
-            <MemoryRouter>
-                <AdminMessagesPage />
-            </MemoryRouter>,
-        );
+        renderInbox();
 
         expect(await screen.findByText('Telegram подключён')).toBeInTheDocument();
         expect(screen.getByText('Мария (@guest)')).toBeInTheDocument();
@@ -172,6 +225,7 @@ describe('AdminMessagesPage', () => {
         expect(replyMessage).toHaveBeenCalledWith('new', 'да, можно');
         expect(await screen.findByText('да, можно')).toBeInTheDocument();
         expect(screen.getByText('Студия')).toBeInTheDocument();
+        expect(screen.getByRole('textbox', { name: 'Ответ в Telegram' })).toHaveValue('');
     });
 
     it('shows a delivery error and keeps the reply draft', async () => {
@@ -183,15 +237,74 @@ describe('AdminMessagesPage', () => {
         replyMessage.mockResolvedValue(jsonResponse(502, {
             message: 'Не удалось доставить ответ в Telegram. Возможно, гость остановил бота.',
         }));
-        render(
-            <MemoryRouter>
-                <AdminMessagesPage />
-            </MemoryRouter>,
-        );
+        renderInbox();
 
         await user.type(await screen.findByRole('textbox', { name: 'Ответ в Telegram' }), 'ответ');
         await user.click(screen.getByRole('button', { name: 'Ответить в Telegram' }));
         expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось доставить ответ в Telegram');
         expect(screen.getByRole('textbox', { name: 'Ответ в Telegram' })).toHaveValue('ответ');
+    });
+
+    it('asks for a reply before sending an empty draft', async () => {
+        const user = userEvent.setup();
+        listMessages.mockResolvedValue(jsonResponse(200, {
+            messages: [linked],
+            unreadCount: 1,
+        }));
+        renderInbox();
+
+        await user.click(await screen.findByRole('button', { name: 'Ответить в Telegram' }));
+        expect(await screen.findByRole('alert')).toHaveTextContent('Напишите ответ');
+        expect(replyMessage).not.toHaveBeenCalled();
+    });
+
+    it('keeps reply drafts independent and does not re-render the other card while typing', async () => {
+        const user = userEvent.setup();
+        listMessages.mockResolvedValue(jsonResponse(200, {
+            messages: [linked, linkedOlder],
+            unreadCount: 1,
+        }));
+        renderInbox();
+
+        await screen.findByText('Можно в субботу?');
+        const firstBox = replyBoxFor('Можно в субботу?');
+        const secondBox = replyBoxFor('Спасибо');
+        await user.type(secondBox, 'черновик Ивана');
+
+        const firstAfterLoad = cardCommits.byId.new ?? 0;
+        const secondAfterTyping = cardCommits.byId['old-linked'] ?? 0;
+        expect(firstAfterLoad).toBeGreaterThan(0);
+        expect(secondAfterTyping).toBeGreaterThan(0);
+
+        await user.type(firstBox, 'ответ Марии');
+
+        expect(firstBox).toHaveValue('ответ Марии');
+        expect(secondBox).toHaveValue('черновик Ивана');
+        expect(cardCommits.byId.new).toBeGreaterThan(firstAfterLoad);
+        expect(cardCommits.byId['old-linked']).toBe(secondAfterTyping);
+    });
+
+    it('keeps a typed draft after marking the other message read', async () => {
+        const user = userEvent.setup();
+        listMessages.mockResolvedValue(jsonResponse(200, {
+            messages: [linked, linkedOlder],
+            unreadCount: 1,
+        }));
+        setRead.mockResolvedValue(jsonResponse(200, {
+            message: { ...linkedOlder, read: true },
+        }));
+        renderInbox();
+
+        await screen.findByText('Можно в субботу?');
+        const firstBox = replyBoxFor('Можно в субботу?');
+        await user.type(firstBox, 'не терять');
+        const olderCard = screen.getByText('Спасибо').closest('li');
+        if (!olderCard) {
+            throw new Error('no older card');
+        }
+        await user.click(within(olderCard).getByRole('button', { name: 'Отметить прочитанным' }));
+        expect(setRead).toHaveBeenCalledWith('old-linked', true);
+        expect(await within(olderCard).findByRole('button', { name: 'Отметить непрочитанным' })).toBeInTheDocument();
+        expect(firstBox).toHaveValue('не терять');
     });
 });
