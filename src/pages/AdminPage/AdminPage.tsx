@@ -1,14 +1,14 @@
 /**
  * @file Список пользователей студии. Пока список пуст и запрос идёт, вместо спиннера — скелет строк.
  * Разделы студии открываются с главной админки, не отсюда.
+ * На весь список открыто не больше одного меню, одного журнала и одной формы почты:
+ * страница хранит только id строки, а загрузку панели держит сама строка.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
     APIGetUsers,
     APIUpdateUserRole,
     APIDeleteUser,
-    APIGetUserRoleLog,
-    APISetUserEmailLogin,
 } from '@/api/user.api.ts';
 import type { IUser, TRole } from '@/types/user.types.ts';
 import { UsersSkeleton } from '@/components/Skeleton/layouts.tsx';
@@ -23,7 +23,7 @@ import {
     canDeleteUser,
     isAdminLike,
 } from '@/utils/rolePermissions.ts';
-import { ROLE_LABELS, UserCard, type IRoleLogEntry } from './UserCard.tsx';
+import { ROLE_LABELS, UserCard } from './UserCard.tsx';
 import { InvitesSection } from './InvitesSection.tsx';
 import { useWebSocket, type WebSocketMessage } from '@/hooks/useWebSocket.ts';
 import { requestJson } from '@/api/requestJson.ts';
@@ -52,10 +52,7 @@ export const AdminPage: React.FC = () => {
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
     const [emailLoginUserId, setEmailLoginUserId] = useState<string | null>(null);
-    const [emailLoginLoading, setEmailLoginLoading] = useState(false);
     const [roleLogUserId, setRoleLogUserId] = useState<string | null>(null);
-    const [roleLogEntries, setRoleLogEntries] = useState<IRoleLogEntry[]>([]);
-    const [roleLogLoading, setRoleLogLoading] = useState(false);
     const [query, setQuery] = useState('');
     const [roleFilter, setRoleFilter] = useState<'all' | TRole>('all');
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -158,9 +155,6 @@ export const AdminPage: React.FC = () => {
             );
             if (result.ok) {
                 setUsers(prev => prev.map(u => u._id === userId ? { ...u, role: newRole } : u));
-                if (roleLogUserId === userId) {
-                    void loadRoleLog(userId);
-                }
             } else if (result.cause !== undefined) {
                 console.error(result.cause);
                 alert('An error occurred');
@@ -174,96 +168,15 @@ export const AdminPage: React.FC = () => {
     };
 
     /**
-     * Загружает журнал смен ролей для пользователя.
-     * @param targetId - Mongo _id
+     * Подменяет пользователя в списке после записи почты и закрывает форму.
+     * @param targetId Mongo _id
+     * @param updated Ответ сервера
      */
-    const loadRoleLog = async (targetId: string) => {
-        setRoleLogLoading(true);
-        try {
-            const result = await requestJson<{ entries?: IRoleLogEntry[] }>(
-                () => APIGetUserRoleLog(targetId),
-                '',
-                { ignoreErrorBody: true },
-            );
-            if (result.ok) {
-                setRoleLogEntries(result.data.entries ?? []);
-            } else {
-                if (result.cause !== undefined) {
-                    console.error(result.cause);
-                }
-                setRoleLogEntries([]);
-            }
-        } catch (err) {
-            console.error(err);
-            setRoleLogEntries([]);
-        } finally {
-            setRoleLogLoading(false);
-        }
-    };
-
-    /**
-     * Открывает или закрывает журнал ролей у строки пользователя.
-     * @param targetId - Mongo _id
-     */
-    const toggleRoleLog = (targetId: string) => {
-        if (roleLogUserId === targetId) {
-            setRoleLogUserId(null);
-            setRoleLogEntries([]);
-            return;
-        }
-        setRoleLogUserId(targetId);
-        void loadRoleLog(targetId);
-    };
-
-    /**
-     * Задаёт почту и временный пароль; на почту уходит ссылка подтверждения.
-     * При ошибке бросает исключение, чтобы EmailAuthForm не очищал пароль.
-     */
-    const handleSetEmailLogin = async (
-        targetId: string,
-        targetRole: TRole,
-        email: string,
-        password: string,
-    ) => {
-        if (!user || !canAssignRole(user.role, targetRole, targetRole)) {
-            const message = 'Недостаточно прав для изменения этого пользователя';
-            alert(message);
-            throw new Error(message);
-        }
-        setEmailLoginLoading(true);
-        try {
-            const result = await requestJson<IUser & { pendingConfirmation?: boolean }>(
-                () => APISetUserEmailLogin(targetId, email, password),
-                'Не удалось сохранить почту',
-            );
-            if (!result.ok) {
-                if (result.cause !== undefined) {
-                    throw result.cause;
-                }
-                alert(result.error);
-                throw new Error(result.error);
-            }
-            const updated = result.data;
-            setUsers((prev) =>
-                prev.map((u) => (u._id === targetId ? { ...u, ...updated } : u)),
-            );
-            setEmailLoginUserId(null);
-            alert(
-                updated.pendingConfirmation
-                    ? 'На почту отправлена ссылка для подтверждения.'
-                    : 'Почта и пароль сохранены.',
-            );
-        } catch (err) {
-            console.error(err);
-            if (err instanceof Error) {
-                throw err;
-            }
-            const message = 'Ошибка при сохранении почты';
-            alert(message);
-            throw new Error(message);
-        } finally {
-            setEmailLoginLoading(false);
-        }
+    const handleEmailSaved = (targetId: string, updated: IUser) => {
+        setUsers((prev) =>
+            prev.map((u) => (u._id === targetId ? { ...u, ...updated } : u)),
+        );
+        setEmailLoginUserId(null);
     };
 
     const handleDeleteUser = async (userId: string, targetRole: TRole) => {
@@ -360,14 +273,15 @@ export const AdminPage: React.FC = () => {
                             actor={user}
                             menuOpen={openMenuId === person._id}
                             roleLogOpen={roleLogUserId === person._id}
-                            roleLogLoading={roleLogLoading && roleLogUserId === person._id}
-                            roleLogEntries={roleLogUserId === person._id ? roleLogEntries : []}
                             emailFormOpen={emailLoginUserId === person._id}
-                            emailLoading={emailLoginLoading}
                             onToggleMenu={() => {
                                 setOpenMenuId((current) => (current === person._id ? null : person._id || null));
                             }}
-                            onToggleRoleLog={() => toggleRoleLog(person._id || '')}
+                            onToggleRoleLog={() => {
+                                setRoleLogUserId((current) => (
+                                    current === person._id ? null : person._id || null
+                                ));
+                            }}
                             onToggleEmail={() => {
                                 setEmailLoginUserId((current) => (
                                     current === person._id ? null : person._id || null
@@ -394,12 +308,7 @@ export const AdminPage: React.FC = () => {
                                     role: person.role,
                                 });
                             }}
-                            onSubmitEmail={(email, password) => handleSetEmailLogin(
-                                person._id || '',
-                                person.role,
-                                email,
-                                password,
-                            )}
+                            onEmailSaved={(updated) => handleEmailSaved(person._id || '', updated)}
                         />
                     ))}
                 </div>
