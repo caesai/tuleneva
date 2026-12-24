@@ -19,6 +19,8 @@ import type { ContactMessageView } from '../../../shared/contactMessage.ts';
 import ui from '@/theme/ui.module.css';
 import css from './AdminMessagesPage.module.css';
 import { AdminMessageCard } from './AdminMessageCard.tsx';
+import { MessagesAdminSkeleton } from '@/components/Skeleton/layouts.tsx';
+import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 
 /**
  * Список писем, отметка прочитанного, ответ в Telegram и удаление с подтверждением.
@@ -136,7 +138,9 @@ export const AdminMessagesPage: React.FC = () => {
         <div className={css.page}>
             <AppHeader title="Сообщения" backTo="/admin" backLabel="К разделам" />
             <div className={css.shell}>
-                {loading ? <p className={ui.lead}>Загрузка...</p> : null}
+                {loading ? (
+                    <SkeletonSlot pending label="Загрузка сообщений" skeleton={<MessagesAdminSkeleton />} />
+                ) : null}
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
                 {!loading && !error && messages.length === 0 ? (
                     <p className={ui.lead}>Сообщений пока нет.</p>

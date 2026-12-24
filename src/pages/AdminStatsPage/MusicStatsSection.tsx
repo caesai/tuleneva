@@ -6,7 +6,8 @@ import React, { useEffect, useState } from 'react';
 import { BarChart } from '@mui/x-charts/BarChart';
 import { LineChart } from '@mui/x-charts/LineChart';
 import { fetchMusicStats } from '@/api/music.api.ts';
-import { Bone } from '@/components/Skeleton/Bone.tsx';
+import { StatsSkeleton } from '@/components/Skeleton/layouts.tsx';
+import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { usePrefersReducedMotion } from '@/hooks/usePrefersReducedMotion.ts';
 import type { IMusicStats, TMusicStatsPeriod } from '@/types/music.types.ts';
 import ui from '@/theme/ui.module.css';
@@ -85,23 +86,6 @@ const axisTitles = (titles: string[]): string[] => {
         short.filter((item) => item === label).length > 1 ? `${label} ${index + 1}` : label
     ));
 };
-
-/**
- * Плашки, пока сводка едет.
- * @returns Скелет
- */
-const StatsSkeleton: React.FC = () => (
-    <div className={css.skeleton} aria-hidden="true">
-        <div className={css.kpis}>
-            <Bone height={88} />
-            <Bone height={88} />
-            <Bone height={88} />
-            <Bone height={88} />
-        </div>
-        <Bone height={220} />
-        <Bone height={160} />
-    </div>
-);
 
 /**
  * Цветные точки под графиком времени. Легенда MUI на узком экране не переносится.
@@ -435,14 +419,13 @@ export const MusicStatsSection: React.FC = () => {
                     </button>
                 </div>
             ) : null}
-            {loading ? (
-                <div role="status">
-                    <span className={css.srOnly}>Загрузка статистики</span>
-                    <StatsSkeleton />
-                </div>
-            ) : null}
-            {stats && !loading && !error ? (
-                <>
+            <SkeletonSlot
+                pending={loading && !stats}
+                label="Загрузка статистики"
+                skeleton={<StatsSkeleton />}
+            >
+            {stats && !error ? (
+                <div aria-busy={loading || undefined}>
                     <div className={css.kpis} aria-label="Итоги">
                         <article className={css.kpi} aria-label="Прослушивания">
                             <h3 className={css.kpiLabel}>Прослушивания</h3>
@@ -475,8 +458,9 @@ export const MusicStatsSection: React.FC = () => {
                         <p className={css.note}>Метка у прослушиваний. Скачивания и шаринг сюда не входят.</p>
                         <SourcesChart stats={stats} reduced={reduced} />
                     </section>
-                </>
+                </div>
             ) : null}
+            </SkeletonSlot>
         </section>
     );
 };

@@ -14,6 +14,8 @@ import {
     TrashIcon,
 } from '@/components/Icons/Icons.tsx';
 import { useRentLedgerAdmin } from '@/hooks/useRentLedgerAdmin.ts';
+import { RentAdminSkeleton } from '@/components/Skeleton/layouts.tsx';
+import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import ui from '@/theme/ui.module.css';
 import css from './AdminRentPage.module.css';
 import { RentDialogs, type RentDialog } from './RentDialogs.tsx';
@@ -149,7 +151,9 @@ export const AdminRentPage: React.FC = () => {
             <div className={css.shell}>
                 {error ? <p className={ui.error} role="alert">{error}</p> : null}
                 {notice ? <p className={ui.lead}>{notice}</p> : null}
-                {loading && !ledger ? <p className={ui.lead}>Загрузка…</p> : null}
+                {loading && !ledger ? (
+                    <SkeletonSlot pending label="Загрузка аренды" skeleton={<RentAdminSkeleton />} />
+                ) : null}
                 {ledger && summary ? (
                     <>
                         <section className={css.summary} aria-label="Итоги месяца">

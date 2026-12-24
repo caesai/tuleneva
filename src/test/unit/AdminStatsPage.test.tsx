@@ -150,6 +150,27 @@ describe('AdminStatsPage', () => {
         expect(fetchMusicStats).toHaveBeenCalledWith({ period: 'all' });
     });
 
+    it('при смене периода оставляет уже показанные цифры', async () => {
+        const user = userEvent.setup();
+        let finish: (value: IMusicStats) => void = () => {};
+        vi.mocked(fetchMusicStats)
+            .mockImplementationOnce(async () => statsBody('7d'))
+            .mockImplementationOnce(() => new Promise<IMusicStats>((resolve) => {
+                finish = resolve;
+            }));
+        render(
+            <MemoryRouter>
+                <AdminStatsPage />
+            </MemoryRouter>,
+        );
+        expect(await screen.findByRole('article', { name: 'Прослушивания' })).toHaveTextContent('4');
+        await user.click(screen.getByRole('tab', { name: '30 дней' }));
+        expect(screen.getByRole('article', { name: 'Прослушивания' })).toHaveTextContent('4');
+        expect(screen.queryByLabelText('Загрузка статистики')).not.toBeInTheDocument();
+        finish(statsBody('30d', undefined, { plays: 9, completes: 3, downloads: 2, shares: 1 }));
+        expect(await screen.findByRole('article', { name: 'Прослушивания' })).toHaveTextContent('9');
+    });
+
     it('листает месяцы и не пускает вперёд дальше текущего', async () => {
         const user = userEvent.setup();
         const current = bookingMonthKey();

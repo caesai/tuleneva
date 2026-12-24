@@ -31,6 +31,18 @@
     overflow: hidden;
 }
 
+.inviteStatus {
+    position: absolute;
+    left: 16px;
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    margin: 0;
+    color: #767676;
+    font-size: 14px;
+    line-height: 1.4;
+    text-align: center;
+}
+
 .hero {
     --hero-logo-size: 12em;
     --orbit-radius: calc(var(--hero-logo-size) / 2 + 2.75rem);

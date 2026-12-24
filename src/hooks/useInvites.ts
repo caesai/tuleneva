@@ -72,6 +72,8 @@ export interface IUseInvitesResult {
     revoked: boolean;
     /** Идёт закрытие ссылки */
     revoking: boolean;
+    /** История ещё не пришла: место под карточку держит скелет */
+    historyLoading: boolean;
     /** Открыть настройки и сбросить форму к значениям по умолчанию */
     openOptions: () => void;
     /** Закрыть окно настроек без генерации */
@@ -147,6 +149,7 @@ export const useInvites = (): IUseInvitesResult => {
     const [code, setCode] = useState<string | null>(null);
     const [revoked, setRevoked] = useState(false);
     const [revoking, setRevoking] = useState(false);
+    const [historyLoading, setHistoryLoading] = useState(true);
     const { user, authStatus } = useAuth();
     const userId = user?._id;
     const userRole = user?.role;
@@ -175,6 +178,8 @@ export const useInvites = (): IUseInvitesResult => {
             setHistory(result.data.history ?? []);
         } catch (err) {
             console.error(err);
+        } finally {
+            setHistoryLoading(false);
         }
     }, []);
 
@@ -183,6 +188,7 @@ export const useInvites = (): IUseInvitesResult => {
             return;
         }
         if (authStatus !== 'authenticated' || !userRole || !isAdminLike(userRole)) {
+            setHistoryLoading(false);
             return;
         }
         void loadHistory();
@@ -327,6 +333,7 @@ export const useInvites = (): IUseInvitesResult => {
         code,
         revoked,
         revoking,
+        historyLoading,
         openOptions,
         closeOptions,
         closeResult,

@@ -6,6 +6,8 @@ import React from 'react';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import { LinkIcon, PlusIcon } from '@/components/Icons/Icons.tsx';
 import { useInvites, type IInviteHistoryItem } from '@/hooks/useInvites.ts';
+import { InviteHistorySkeleton } from '@/components/Skeleton/layouts.tsx';
+import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import css from './AdminPage.module.css';
 
 /**
@@ -57,6 +59,13 @@ export const InvitesSection: React.FC = () => {
                     <PlusIcon className={css.inviteIcon} />
                     {invites.generating ? 'Генерация...' : 'Пригласить пользователя'}
                 </button>
+                {invites.historyLoading && invites.live.length === 0 && invites.history.length === 0 ? (
+                    <SkeletonSlot
+                        pending
+                        label="Загрузка приглашений"
+                        skeleton={<InviteHistorySkeleton />}
+                    />
+                ) : null}
                 {(invites.live.length > 0 || invites.history.length > 0) && (
                     <div className={css.inviteHistory}>
                         {invites.live.length > 0 && (

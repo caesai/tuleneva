@@ -71,6 +71,7 @@ const waitForHistory = async (result: { current: ReturnType<typeof useInvites> }
     await waitFor(() => {
         expect(APIGetInviteHistory).toHaveBeenCalled();
         expect(result.current.live).toEqual([liveInvite]);
+        expect(result.current.historyLoading).toBe(false);
     });
 };
 

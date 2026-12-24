@@ -99,6 +99,7 @@ const IndexPage: React.FC = () => {
         isInviteModalOpen,
         setIsInviteModalOpen,
         inviteLoading,
+        inviteChecking,
         webFirstName,
         setWebFirstName,
         webLastName,
@@ -158,7 +159,13 @@ const IndexPage: React.FC = () => {
 
             {/* Модальное окно для инвайт-ссылки */}
             <ModalPopup isOpen={isInviteModalOpen} onClose={() => setIsInviteModalOpen(false)} title="Тюленева 25">
-                <div className={ui.stack}>
+                <form
+                    className={ui.stack}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        void handleInviteRequestAccess();
+                    }}
+                >
                     <p className={ui.lead}>
                         {showWebInviteForm
                             ? 'Вы были приглашены. Заполните форму, чтобы запросить доступ к бронированию репетиций.'
@@ -195,15 +202,14 @@ const IndexPage: React.FC = () => {
                     )}
                     <div className={ui.actions}>
                         <button
-                            type="button"
+                            type="submit"
                             className={ui.primary}
-                            onClick={handleInviteRequestAccess}
                             disabled={inviteLoading}
                         >
                             {inviteLoading ? 'Отправка...' : 'Запросить доступ'}
                         </button>
                     </div>
-                </div>
+                </form>
             </ModalPopup>
 
             <ModalPopup
@@ -256,7 +262,7 @@ const IndexPage: React.FC = () => {
                 </div>
             </ModalPopup>
 
-            <LandingScreen />
+            <LandingScreen inviteChecking={inviteChecking} />
         </>
     );
 };

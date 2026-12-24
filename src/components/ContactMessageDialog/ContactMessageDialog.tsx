@@ -3,7 +3,7 @@
  * Контакты владельца здесь не показываются: гость оставляет только свой, если хочет.
  * После отправки можно открыть бота и получить ответ в Telegram.
  */
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import { APIPostContact, readContactCreate, readContactError } from '@/api/contact.api.ts';
 import {
@@ -27,6 +27,7 @@ interface ContactMessageDialogProps {
  */
 export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOpen, onClose }) => {
     const [sending, setSending] = useState(false);
+    const sendingRef = useRef(false);
     const [sent, setSent] = useState(false);
     const [telegramReplyUrl, setTelegramReplyUrl] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
@@ -43,7 +44,7 @@ export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOp
 
     const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
-        if (sending) {
+        if (sendingRef.current) {
             return;
         }
         const form = event.currentTarget;
@@ -63,6 +64,7 @@ export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOp
             setError('Контакт слишком длинный');
             return;
         }
+        sendingRef.current = true;
         setSending(true);
         setError(null);
         try {
@@ -89,6 +91,7 @@ export const ContactMessageDialog: React.FC<ContactMessageDialogProps> = ({ isOp
             console.error(err);
             setError('Не удалось отправить сообщение');
         } finally {
+            sendingRef.current = false;
             setSending(false);
         }
     };

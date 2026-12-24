@@ -3,7 +3,7 @@ import { Bone } from './Bone';
 import css from './skeleton.module.css';
 
 /**
- * @file Макеты скелетов. Размеры повторяют живые блоки: календарь, слоты 44px, ряды, обложки 1:1.
+ * @file Макеты скелетов. Размеры повторяют живые блоки: календарь, слоты 44px, ряды админки, обложки 1:1.
  */
 
 const days = Array.from({ length: 35 }, (_, index) => index);
@@ -43,11 +43,12 @@ export const SlotsSkeleton: FC = () => (
 
 /**
  * Карточка пользователя: аватар 40, две строки, кнопка действий 44.
+ * Высота ряда совпадает с живой карточкой: отступы 12 сверху и снизу.
  */
 export const UsersSkeleton: FC = () => (
-    <div className={css.stack} aria-hidden="true">
+    <div className={css.userStack} aria-hidden="true">
         {rows.map((index) => (
-            <div key={index} className={css.row}>
+            <div key={index} className={css.userRow}>
                 <Bone height={40} circle />
                 <div className={css.lines}>
                     <Bone height={16} width="70%" />
@@ -60,19 +61,25 @@ export const UsersSkeleton: FC = () => (
 );
 
 /**
- * Админская библиотека: сводка, сегмент Треки/Альбомы/Плейлисты и строка с кнопками 44.
+ * История инвайтов над списком людей: две короткие строки в той же карточке.
+ */
+export const InviteHistorySkeleton: FC = () => (
+    <div className={css.inviteHold} aria-hidden="true">
+        <Bone height={14} width="36%" />
+        <Bone height={14} width="78%" />
+        <Bone height={14} width="62%" />
+    </div>
+);
+
+/**
+ * Админская библиотека: сегмент Треки/Альбомы/Плейлисты и строки как у живого списка.
  */
 export const LibrarySkeleton: FC = () => (
     <div className={css.stack} aria-hidden="true">
-        <div className={css.summary}>
-            <Bone height={16} width="36%" />
-            <Bone height={14} width="92%" />
-            <Bone height={12} width="70%" />
-        </div>
         <div className={css.segment}>
-            <Bone height={44} />
-            <Bone height={44} />
-            <Bone height={44} />
+            <Bone height={64} />
+            <Bone height={64} />
+            <Bone height={64} />
         </div>
         {rows.slice(0, 3).map((index) => (
             <div key={index} className={css.libraryRow}>
@@ -89,6 +96,61 @@ export const LibrarySkeleton: FC = () => (
                 </div>
             </div>
         ))}
+    </div>
+);
+
+/**
+ * Сводка аренды: месяц и карточки целей.
+ */
+export const RentAdminSkeleton: FC = () => (
+    <div className={css.stack} aria-hidden="true">
+        <Bone height={28} width="46%" />
+        <Bone height={120} />
+        <Bone height={120} />
+    </div>
+);
+
+/**
+ * Сводка броней: месяц, две плитки и строки людей.
+ */
+export const BookingsAdminSkeleton: FC = () => (
+    <div className={css.stack} aria-hidden="true">
+        <Bone height={28} width="46%" />
+        <div className={css.kpiPair}>
+            <Bone height={88} />
+            <Bone height={88} />
+        </div>
+        <Bone height={72} />
+        <Bone height={72} />
+    </div>
+);
+
+/**
+ * Ящик писем: три карточки той же высоты, что живые сообщения.
+ */
+export const MessagesAdminSkeleton: FC = () => (
+    <div className={css.stack} aria-hidden="true">
+        <Bone height={112} />
+        <Bone height={112} />
+        <Bone height={112} />
+    </div>
+);
+
+/**
+ * Сводка музыки: итоги, графики, таблица записей и источники.
+ */
+export const StatsSkeleton: FC = () => (
+    <div className={css.stack} aria-hidden="true">
+        <div className={css.kpiGrid}>
+            <Bone height={88} />
+            <Bone height={88} />
+            <Bone height={88} />
+            <Bone height={88} />
+        </div>
+        <Bone height={220} />
+        <Bone height={160} />
+        <Bone height={180} />
+        <Bone height={140} />
     </div>
 );
 
