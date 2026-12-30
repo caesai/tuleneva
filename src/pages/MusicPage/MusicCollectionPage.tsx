@@ -1,38 +1,49 @@
 /**
  * @file Страница альбома или плейлиста: обложка, текст и плеер по порядку подборки.
+ * Крупный кадр — лёгкий WebP. Плеер берёт тот же адрес, если обложка записи та же.
  * Конец записи включает следующую в этом порядке и останавливается на последней.
- * Назад и «Поделиться» живут в общей липкой шапке.
+ * Назад и «Поделиться» живут в общей липкой шапке. У альбома там же «Скачать альбом».
+ * «Скачать» одной записи — на каждой строке.
  * Прослушивание и шаринг пишут анонимную статистику с меткой источника.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
 import {
+    collectionCoverDisplayUrl,
+    collectionCoverThumbUrl,
     collectionCoverUrl,
     fetchCollection,
     trackAudioUrl,
-    trackCoverUrl,
 } from '@/api/music.api.ts';
 import { TrackPlayer } from '@/components/TrackPlayer/TrackPlayer.tsx';
 import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
 import { CollectionSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { MUSIC_PAGE_META, toAbsoluteUrl, type IPageMeta } from '@/config/siteMeta.ts';
+import { collectionPublicPath } from '../../../shared/musicSlug.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
+import { playerCoverUrl, useCoverDisplayWidth } from '@/music/coverDisplay.ts';
 import { captureListenSource, type ListenTarget } from '@/music/listenStats.ts';
 import type { IMusicCollection } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
+import { DownloadAlbumLink } from './DownloadAlbumLink.tsx';
 import { SharePageButton } from './SharePageButton.tsx';
 import { TrackRows } from './TrackRows.tsx';
+import { useCanonicalMusicPath } from './useCanonicalMusicPath.ts';
 import css from './MusicPage.module.css';
 
 /**
  * Большая обложка и записи. Previous и next идут по порядку подборки.
- * @returns Страница /music/album/:id или /music/playlist/:id
+ * @returns Страница /music/album/:slug или /music/playlist/:slug
  */
 export const MusicCollectionPage: React.FC = () => {
     const { id } = useParams();
     const location = useLocation();
+    const collectionType: 'album' | 'playlist' = location.pathname.includes('/music/playlist/')
+        ? 'playlist'
+        : 'album';
+    const displayWidth = useCoverDisplayWidth();
 
     useEffect(() => {
         captureListenSource(location.search);
@@ -46,11 +57,16 @@ export const MusicCollectionPage: React.FC = () => {
     const [pauseRequest, setPauseRequest] = useState(0);
     const [playing, setPlaying] = useState(false);
 
-    const seenId = useRef<string | undefined>(undefined);
+    const seenReload = useRef(-1);
     useEffect(() => {
+        const sameCollection = Boolean(
+            collection && id && (collection.id === id || collection.slug === id),
+        );
+        if (sameCollection && seenReload.current === reloadKey) {
+            return undefined;
+        }
+        seenReload.current = reloadKey;
         let cancelled = false;
-        const sameCollection = seenId.current === id;
-        seenId.current = id;
         setLoading(true);
         setError(null);
         if (!sameCollection) {
@@ -62,7 +78,7 @@ export const MusicCollectionPage: React.FC = () => {
             setError('Подборка не найдена или ещё не опубликована.');
             return undefined;
         }
-        fetchCollection(id)
+        fetchCollection(id, collectionType)
             .then((next) => {
                 if (!cancelled) {
                     setCollection(next);
@@ -81,7 +97,7 @@ export const MusicCollectionPage: React.FC = () => {
         return () => {
             cancelled = true;
         };
-    }, [id, reloadKey]);
+    }, [collection, collectionType, id, reloadKey]);
 
     const tracks = collection?.tracks ?? [];
     const selected = tracks.find((track) => track.id === trackId) ?? null;
@@ -102,11 +118,16 @@ export const MusicCollectionPage: React.FC = () => {
         playlistId: collection?.type === 'playlist' ? collection.id : null,
     }), [collection]);
 
+    const canonicalPath = collection && id && (collection.id === id || collection.slug === id)
+        ? collectionPublicPath(collection.type, collection.slug || collection.id)
+        : null;
+    useCanonicalMusicPath(canonicalPath);
+
     const pageMeta = useMemo<IPageMeta>(() => {
-        if (!collection) {
+        if (!collection || !canonicalPath) {
             return MUSIC_PAGE_META;
         }
-        const path = `/music/${collection.type === 'album' ? 'album' : 'playlist'}/${collection.id}`;
+        const path = canonicalPath;
         const imagePath = collection.hasCover
             ? collectionCoverUrl(collection.id, collection.coverVersion)
             : MUSIC_PAGE_META.ogImagePath;
@@ -130,7 +151,7 @@ export const MusicCollectionPage: React.FC = () => {
                     : {}),
             },
         };
-    }, [collection, kindLabel]);
+    }, [canonicalPath, collection, kindLabel]);
     usePageMeta(pageMeta);
 
     /**
@@ -162,16 +183,20 @@ export const MusicCollectionPage: React.FC = () => {
 
     return (
         <main className={css.shell}>
-            <AppHeader title="Музыка" backTo="/music" backLabel="Вся музыка">
+            <AppHeader title="Музыка" backTo="/music" backLabel="Вся музыка" holdTop>
                 {collection ? (
-                    <SharePageButton
-                        title={`${collection.title} — Тюленева 25`}
-                        url={toAbsoluteUrl(
-                            `/music/${collection.type === 'album' ? 'album' : 'playlist'}/${collection.id}`,
-                        )}
-                        albumId={collection.type === 'album' ? collection.id : null}
-                        playlistId={collection.type === 'playlist' ? collection.id : null}
-                    />
+                    <>
+                        <DownloadAlbumLink collection={collection} />
+                        <SharePageButton
+                            title={`${collection.title} — Тюленева 25`}
+                            url={toAbsoluteUrl(collectionPublicPath(
+                                collection.type,
+                                collection.slug || collection.id,
+                            ))}
+                            albumId={collection.type === 'album' ? collection.id : null}
+                            playlistId={collection.type === 'playlist' ? collection.id : null}
+                        />
+                    </>
                 ) : null}
             </AppHeader>
             <div className={css.page}>
@@ -196,7 +221,7 @@ export const MusicCollectionPage: React.FC = () => {
                     {collection.hasCover ? (
                         <FadeImg
                             className={css.heroCover}
-                            src={collectionCoverUrl(collection.id, collection.coverVersion)}
+                            src={collectionCoverDisplayUrl(collection.id, collection.coverVersion, displayWidth)}
                             alt={`Обложка «${collection.title}»`}
                         />
                     ) : (
@@ -214,7 +239,11 @@ export const MusicCollectionPage: React.FC = () => {
                             tracks={tracks}
                             currentId={trackId}
                             playing={playing}
-                            fallbackCoverUrl={collection.hasCover ? collectionCoverUrl(collection.id, collection.coverVersion) : null}
+                            fallbackCoverUrl={collection.hasCover ? collectionCoverThumbUrl(collection.id, collection.coverVersion) : null}
+                            artworkFromId={collection.hasCover ? collection.id : null}
+                            artworkCoverVersion={collection.hasCover ? collection.coverVersion : null}
+                            albumTitle={collection.type === 'album' ? collection.title : null}
+                            numberTracks={collection.type === 'album'}
                             onSelect={setTrackId}
                             onPress={pressRow}
                         />
@@ -224,7 +253,7 @@ export const MusicCollectionPage: React.FC = () => {
                             title={selected.title}
                             credits={selected.credits}
                             description={selected.description}
-                            coverUrl={selected.hasCover ? trackCoverUrl(selected.id, selected.coverVersion) : null}
+                            coverUrl={playerCoverUrl(selected, collection, displayWidth)}
                             src={trackAudioUrl(selected.id, selected.audioVersion)}
                             playRequest={playRequest}
                             pauseRequest={pauseRequest}

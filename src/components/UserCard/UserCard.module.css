@@ -1,0 +1,96 @@
+/**
+ * @file Строка человека: аватар, имя, плашка роли.
+ * Те же отступы, что у списка на /admin/users.
+ */
+.userCard {
+    display: grid;
+    grid-template-columns: 40px minmax(0, 1fr) 44px;
+    column-gap: 12px;
+    row-gap: 4px;
+    align-items: center;
+    width: 100%;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 12px 0;
+    border: 0;
+    border-bottom: 1px solid #e6e6e6;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    min-width: 0;
+}
+
+button.userCard {
+    cursor: pointer;
+}
+
+.userCard:focus-visible {
+    outline: 2px solid #111;
+    outline-offset: 2px;
+}
+
+.userTitleRow {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 8px;
+    min-width: 0;
+}
+
+.userIdentity {
+    min-width: 0;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+}
+
+.userName {
+    margin: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 16px;
+    font-weight: 650;
+}
+
+.userHandle,
+.userMeta {
+    margin: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: #767676;
+    font-size: 14px;
+}
+
+.rolePill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: #f3f3f3;
+    color: #555;
+    font-size: 12px;
+    font-weight: 650;
+}
+
+.roleIcon {
+    width: 14px;
+    height: 14px;
+    display: block;
+    flex-shrink: 0;
+}
+
+.trailing {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+}

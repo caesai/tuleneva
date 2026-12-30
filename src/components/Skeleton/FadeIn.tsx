@@ -5,8 +5,11 @@ import css from './skeleton.module.css';
 /**
  * Коротко проявляет уже готовый блок. При уменьшенном движении класс не ставится.
  * @param props.children Содержимое
+ * @param props.className Класс раскладки, если блоку нужна высота родителя
  */
-export const FadeIn: FC<{ children: ReactNode }> = ({ children }) => {
+export const FadeIn: FC<{ children: ReactNode; className?: string }> = ({ children, className }) => {
     const reduced = usePrefersReducedMotion();
-    return <div className={reduced ? undefined : css.fade}>{children}</div>;
+    const motion = reduced ? undefined : css.fade;
+    const name = [className, motion].filter(Boolean).join(' ') || undefined;
+    return <div className={name}>{children}</div>;
 };

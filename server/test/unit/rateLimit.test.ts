@@ -1,11 +1,11 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import express from 'express';
+import express, { type Express } from 'express';
 import request from 'supertest';
 import { createRateLimiter } from '../../auth/rateLimit';
 
 describe('createRateLimiter', () => {
-    let app;
-    let limiter;
+    let app: Express;
+    let limiter: ReturnType<typeof createRateLimiter>;
 
     beforeEach(() => {
         limiter = createRateLimiter({ windowMs: 60_000, max: 2, message: 'Too many' });

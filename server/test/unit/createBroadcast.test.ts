@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, type MockInstance } from 'vitest';
 import { createBroadcast } from '../../realtime/createBroadcast';
 
 /**
@@ -13,7 +13,7 @@ const fakeClient = (readyState = 1) => ({
 });
 
 describe('createBroadcast', () => {
-    let logSpy;
+    let logSpy: MockInstance;
 
     beforeEach(() => {
         logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});

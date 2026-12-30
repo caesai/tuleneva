@@ -1,5 +1,6 @@
 /**
  * Модуль бронирования репетиций: book / cancel / day / month.
+ * Закрытый день блокирует новые брони и приходит в day/month отдельно от слотов.
  * HTTP-маршруты в app.ts — тонкий адаптер поверх этого interface.
  */
 import moment from 'moment';
@@ -12,6 +13,8 @@ import {
     sanitizeHoursForViewer,
 } from '../auth/hourPrivacy';
 import { isHourAllowed, isSlotInPast } from '../../shared/studioHours';
+import { isDayClosed, listClosedDayLabels, loadClosedDay } from './closedDays';
+import { dayFilter, parseStudioDay } from './studioDay';
 
 /**
  * Проверяет, является ли строка временем в формате HH:MM.
@@ -188,42 +191,6 @@ const normalizeHoursData = (hoursData: unknown) => {
     return [];
 };
 
-/** Границы календарного дня в UTC. */
-interface StudioDayBounds {
-    start: Date;
-    end: Date;
-}
-
-/**
- * Строго разбирает DD/MM/YYYY в интервал UTC-суток.
- * Дата вроде 32/01/2030 не переносится на соседний день.
- * @param date Строка даты
- * @returns Начало и конец дня либо null
- */
-const parseStudioDay = (date: unknown): StudioDayBounds | null => {
-    if (typeof date !== 'string' || date.length === 0) {
-        return null;
-    }
-    const parsed = moment.utc(date, 'DD/MM/YYYY', true);
-    if (!parsed.isValid()) {
-        return null;
-    }
-    const start = parsed.clone().startOf('day');
-    return {
-        start: start.toDate(),
-        end: start.clone().endOf('day').toDate(),
-    };
-};
-
-/**
- * Условие поиска документа дня: любая метка внутри UTC-суток.
- * @param bounds Границы дня
- * @returns Фильтр MongoDB
- */
-const dayFilter = (bounds: StudioDayBounds) => ({
-    date: { $gte: bounds.start, $lte: bounds.end },
-});
-
 /**
  * Готовит legacy-слоты к записи в bookedHourSchema.
  * @param slots Нормализованные слоты
@@ -249,6 +216,51 @@ const isDuplicateKey = (err: unknown): boolean => (
     && 'code' in err
     && (err as { code?: unknown }).code === 11000
 );
+
+/**
+ * Снимает слоты, которые эта попытка брони только что записала.
+ * Пустой документ дня удаляется, как при отмене последней брони.
+ * Чужие слоты того же часа остаются.
+ * @param docId Документ дня
+ * @param slots Слоты этой попытки
+ */
+const rollbackBookedHours = async (
+    docId: RehearsalDocument['_id'],
+    slots: Array<{ hour: string; userId: unknown }>,
+): Promise<void> => {
+    if (slots.length === 0) {
+        return;
+    }
+    const updated = await Rehearsal.findOneAndUpdate(
+        { _id: docId },
+        [
+            {
+                $set: {
+                    hours: {
+                        $filter: {
+                            input: { $ifNull: ['$hours', []] },
+                            as: 'slot',
+                            cond: {
+                                $not: {
+                                    $or: slots.map((booking) => ({
+                                        $and: [
+                                            { $eq: ['$$slot.hour', booking.hour] },
+                                            { $eq: ['$$slot.userId', String(booking.userId)] },
+                                        ],
+                                    })),
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        ],
+        { new: true },
+    );
+    if (updated && updated.hours.length === 0) {
+        await Rehearsal.deleteOne({ _id: docId });
+    }
+};
 
 /** Сколько раз перечитывать legacy-hours, если документ изменился между чтением и записью. */
 const LEGACY_HOURS_ATTEMPTS = 3;
@@ -346,6 +358,10 @@ interface BookingHttpResult {
         invalidHours?: unknown;
         pastHours?: unknown;
         conflictingHours?: unknown;
+        /** День: закрыт ли. Месяц: список закрытых дат DD/MM/YYYY. */
+        closed?: boolean | string[];
+        closedHours?: string[];
+        note?: string;
         canceledHours?: string[];
         rehearsal?: unknown;
         result?: string[];
@@ -369,6 +385,7 @@ const createBooking = ({
 }: BookingDeps = {}) => {
     /**
      * Создаёт бронирование слотов на дату.
+     * Закрытый день отклоняет запрос и не стирает уже стоящие брони.
      * @param {object} input
      * @param {import('../models/User').UserDocument} input.dbUser - Пользователь из БД после verifyUserExists
      * @param {string} input.date - Дата DD/MM/YYYY
@@ -432,6 +449,23 @@ const createBooking = ({
                     pastHours,
                 },
             };
+        }
+
+        /**
+         * Отказ: день закрыт, новые слоты не пишем.
+         * @returns 409 с часами, которые клиент должен снять с выбора
+         */
+        const closedDayResult = (): BookingHttpResult => ({
+            status: 409,
+            body: {
+                error: 'Studio is closed on this day.',
+                closed: true,
+                closedHours: uniqueHours,
+            },
+        });
+
+        if (await isDayClosed(bounds)) {
+            return closedDayResult();
         }
 
         let rehearsalDoc = await Rehearsal.findOne(dayFilter(bounds));
@@ -512,6 +546,13 @@ const createBooking = ({
                     conflictingHours,
                 },
             };
+        }
+
+        // День могли закрыть между проверкой и записью. Свои только что
+        // добавленные слоты снимаем, чужие брони не трогаем.
+        if (await isDayClosed(bounds)) {
+            await rollbackBookedHours(updatedRehearsal._id, newBookings);
+            return closedDayResult();
         }
 
         console.log('username: ', username, date, uniqueHours.join(','));
@@ -763,12 +804,20 @@ const createBooking = ({
 
         const canViewDetails = canViewBookingUserDetails(dbUser);
         const hours = sanitizeHoursForViewer(day.hours, canViewDetails);
+        const closure = await loadClosedDay(date);
 
-        return { status: 200, body: { hours } };
+        return {
+            status: 200,
+            body: {
+                hours,
+                closed: closure.closed,
+                note: closure.note,
+            },
+        };
     };
 
     /**
-     * Даты месяца с ненулевыми бронированиями (подсветка календаря).
+     * Даты месяца с бронями и отдельно закрытые дни (подсветка календаря).
      * @param {object} input
      * @param {string} input.date - Любая дата месяца в DD/MM/YYYY
      * @returns {Promise<{ status: number, body: object }>}
@@ -797,8 +846,9 @@ const createBooking = ({
         });
 
         const datesToHighlight = searchResults.map((doc) => moment.utc(doc.date).format('DD/MM/YYYY'));
+        const closed = await listClosedDayLabels(monthStart, monthEnd);
 
-        return { status: 200, body: { result: datesToHighlight } };
+        return { status: 200, body: { result: datesToHighlight, closed } };
     };
 
     return {

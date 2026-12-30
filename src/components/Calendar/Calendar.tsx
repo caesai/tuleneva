@@ -1,5 +1,6 @@
 /**
- * @file Календарь месяца. Дни с бронью отмечены гитарой, как на main.
+ * @file Календарь месяца. Дни с бронью отмечены гитарой.
+ * Закрытый день — замок, даже если броней нет: пустая клетка значит свободный день.
  */
 import React from "react";
 import { LocalizationProvider } from '@mui/x-date-pickers/LocalizationProvider';
@@ -21,18 +22,26 @@ interface CalendarProps {
     onDateChange: (date: Moment | null) => void;
     /** Обработчик изменения месяца. */
     onMonthChange: (date: Moment) => void;
-    /** Массив дней месяца (чисел), которые нужно подсветить (например, есть бронирования). */
+    /** Числа месяца, где есть брони. */
     highlightedDates: number[];
+    /** Числа месяца, закрытые для новых броней. Это не те же дни, что с гитарой. */
+    closedDates?: number[];
 }
 
 /**
  * Компонент календаря для выбора даты.
  * Использует MUI X Date Pickers.
- * На днях с бронированиями — гитара. Контур 1.75 на размере клетки не читается как гитара, поэтому маркер — тот же эмодзи, что на main, уменьшенный.
+ * На днях с бронированиями — гитара. Закрытый день отмечен замком и не выглядит пустым.
  *
  * @component
  */
-export const Calendar: React.FC<CalendarProps> = ({ onDateChange, date, highlightedDates, onMonthChange }) => {
+export const Calendar: React.FC<CalendarProps> = ({
+    onDateChange,
+    date,
+    highlightedDates,
+    closedDates = [],
+    onMonthChange,
+}) => {
     return (
         <LocalizationProvider
             dateAdapter={AdapterMoment}
@@ -50,7 +59,10 @@ export const Calendar: React.FC<CalendarProps> = ({ onDateChange, date, highligh
                     slots={{ day: CalendarDay } as unknown as PickersDayProps['day']}
                     onMonthChange={onMonthChange}
                     slotProps={{
-                        day: { highlightedDays: highlightedDates } as unknown as PickersDayProps,
+                        day: {
+                            highlightedDays: highlightedDates,
+                            closedDays: closedDates,
+                        } as unknown as PickersDayProps,
                     }}
                 />
             </Card>
@@ -60,25 +72,39 @@ export const Calendar: React.FC<CalendarProps> = ({ onDateChange, date, highligh
 
 interface CalendarDayProps extends PickersDayProps {
     highlightedDays: number[];
+    closedDays: number[];
 }
 
 const CalendarDay: React.FC<CalendarDayProps> = (props) => {
-    const { highlightedDays = [], day, outsideCurrentMonth, ...other } = props;
-    const isSelected = !outsideCurrentMonth && highlightedDays.indexOf(day.date()) >= 0;
+    const {
+        highlightedDays = [],
+        closedDays = [],
+        day,
+        outsideCurrentMonth,
+        className,
+        ...other
+    } = props;
+    const isBooked = !outsideCurrentMonth && highlightedDays.indexOf(day.date()) >= 0;
+    const isClosed = !outsideCurrentMonth && closedDays.indexOf(day.date()) >= 0;
+    const dayClassName = [className, isClosed ? css.closedDay : undefined].filter(Boolean).join(' ');
     return (
         <Badge
             key={day.toString()}
             className={css.day}
             overlap="circular"
             anchorOrigin={{ vertical: 'top', horizontal: 'right' }}
-            invisible={!isSelected}
-            badgeContent={isSelected ? <span className={css.guitar} aria-hidden="true">🎸</span> : undefined}
+            invisible={!isBooked}
+            badgeContent={isBooked ? <span className={css.guitar} aria-hidden="true">🎸</span> : undefined}
             slotProps={{ badge: { className: css.marker } }}
+            data-studio-booked={isBooked ? 'true' : 'false'}
+            data-studio-closed={isClosed ? 'true' : 'false'}
         >
+            {isClosed ? <span className={css.lock} aria-hidden="true">🔒</span> : null}
             <PickersDay
                 {...other}
                 outsideCurrentMonth={outsideCurrentMonth}
                 day={day}
+                className={dayClassName || undefined}
             />
         </Badge>
     );

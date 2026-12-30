@@ -1,7 +1,7 @@
 /**
- * @file Публикация музыки спрятана от обычного админа.
+ * @file Публикация музыки открыта админу и закрыта от участника.
  */
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
@@ -10,22 +10,22 @@ import {
     createMusicDraft,
     fetchManageCollections,
     fetchManageTracks,
-    fetchMusicStats,
     fetchTrackBlob,
     setCollectionTracks,
 } from '@/api/music.api.ts';
 import { prepareCoverFile } from '@/music/prepareCover.ts';
+import { clearDraftCoverThumbCache } from '@/pages/AdminMusicPage/draftCoverThumb.ts';
 
 const auth = vi.hoisted(() => ({
-    isSuperAdmin: false,
+    isAdmin: true,
     isLoading: false,
 }));
 
 vi.mock('@/hooks/useAuth.ts', () => ({
     useAuth: () => ({
         capabilities: {
-            isSuperAdmin: auth.isSuperAdmin,
-            isAdmin: true,
+            isSuperAdmin: false,
+            isAdmin: auth.isAdmin,
             isGuest: false,
             canManageBookings: true,
             canViewUserDetails: true,
@@ -42,13 +42,6 @@ vi.mock('@/music/prepareCover.ts', () => ({
 vi.mock('@/api/music.api.ts', () => ({
     fetchManageTracks: vi.fn().mockResolvedValue([]),
     fetchManageCollections: vi.fn().mockResolvedValue([]),
-    fetchMusicStats: vi.fn().mockResolvedValue({
-        days: 7,
-        summary: { plays: 0, completes: 0, shares: 0, topSources: [], topTracks: [] },
-        tracks: {},
-        albums: {},
-        playlists: {},
-    }),
     createMusicDraft: vi.fn(),
     updateMusicTrack: vi.fn(),
     publishMusicTrack: vi.fn(),
@@ -63,23 +56,40 @@ vi.mock('@/api/music.api.ts', () => ({
     fetchTrackBlob: vi.fn(),
     trackAudioUrl: (id: string, version?: number) => `/api/music/tracks/${id}/audio?v=${version ?? 0}`,
     trackCoverUrl: (id: string, version?: number) => `/api/music/tracks/${id}/cover?v=${version ?? 0}`,
+    trackCoverThumbUrl: (id: string, version?: number) => `/api/music/tracks/${id}/thumb?v=${version ?? 0}`,
     collectionCoverUrl: (id: string, version?: number) => `/api/music/collections/${id}/cover?v=${version ?? 0}`,
+    collectionCoverThumbUrl: (id: string, version?: number) => `/api/music/collections/${id}/thumb?v=${version ?? 0}`,
 }));
 
 describe('AdminMusicPage', () => {
-    it('обычному админу не показывает форму', () => {
-        auth.isSuperAdmin = false;
+    beforeEach(() => {
+        auth.isAdmin = true;
+        auth.isLoading = false;
+        clearDraftCoverThumbCache();
+        vi.mocked(fetchTrackBlob).mockReset();
+        vi.mocked(fetchManageTracks).mockReset();
+        vi.mocked(fetchManageTracks).mockResolvedValue([]);
+        vi.mocked(fetchManageCollections).mockReset();
+        vi.mocked(fetchManageCollections).mockResolvedValue([]);
+    });
+
+    afterEach(() => {
+        clearDraftCoverThumbCache();
+    });
+
+    it('участнику не показывает форму', () => {
+        auth.isAdmin = false;
         render(
             <MemoryRouter>
                 <AdminMusicPage />
             </MemoryRouter>,
         );
-        expect(screen.getByText(/только супер-админ/)).toBeInTheDocument();
+        expect(screen.getByText(/только администратор/)).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: 'К разделам' })).toHaveAttribute('href', '/admin');
         expect(screen.queryByLabelText('Файл MP3')).not.toBeInTheDocument();
     });
 
-    it('супер-админ сохраняет черновик отдельной кнопкой, не публикацией', async () => {
-        auth.isSuperAdmin = true;
+    it('админ сохраняет черновик отдельной кнопкой, не публикацией', async () => {
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -92,7 +102,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('пустой список плейлистов открывает создание плейлиста', async () => {
-        auth.isSuperAdmin = true;
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -107,7 +116,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('берёт из галереи любое фото и кладёт в форму уже сжатый JPEG', async () => {
-        auth.isSuperAdmin = true;
         const user = userEvent.setup();
         render(
             <MemoryRouter>
@@ -123,7 +131,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('показывает действия записи значками и спрашивает перед удалением', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
             {
                 id: 't1',
@@ -150,7 +157,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('черновик качает обложку с токеном, опубликованная берёт URL с версией', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(fetchTrackBlob).mockResolvedValue('blob:draft-cover');
         const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
@@ -174,9 +180,9 @@ describe('AdminMusicPage', () => {
         await waitFor(() => {
             expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:draft-cover');
         });
-        expect(fetchTrackBlob).toHaveBeenCalledWith('/api/music/tracks/t1/cover?v=2');
+        expect(fetchTrackBlob).toHaveBeenCalledWith('/api/music/tracks/t1/thumb?v=2');
         draft.unmount();
-        expect(revoke).toHaveBeenCalledWith('blob:draft-cover');
+        expect(revoke).not.toHaveBeenCalledWith('blob:draft-cover');
 
         vi.mocked(fetchTrackBlob).mockClear();
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
@@ -198,13 +204,71 @@ describe('AdminMusicPage', () => {
             </MemoryRouter>,
         );
         expect(await screen.findByText('День')).toBeInTheDocument();
-        expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/music/tracks/t2/cover?v=4');
+        expect(document.querySelector('img')?.getAttribute('src')).toBe('/api/music/tracks/t2/thumb?v=4');
         expect(fetchTrackBlob).not.toHaveBeenCalled();
         revoke.mockRestore();
     });
 
+    it('повторно не качает ту же обложку черновика и качает новую версию', async () => {
+        vi.mocked(fetchTrackBlob).mockImplementation(async (path: string) => `blob:${path}`);
+        const draftTrack = {
+            id: 't1',
+            title: 'Ночь',
+            credits: 'Север',
+            description: null,
+            hasCover: true,
+            coverVersion: 2,
+            audioVersion: 1,
+            publishedAt: null,
+            status: 'draft' as const,
+        };
+        vi.mocked(fetchManageTracks).mockResolvedValue([draftTrack]);
+        const user = userEvent.setup();
+        const first = render(
+            <MemoryRouter>
+                <AdminMusicPage />
+            </MemoryRouter>,
+        );
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=2');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(1);
+
+        await user.click(screen.getByRole('tab', { name: 'Альбомы' }));
+        expect(await screen.findByText('Пока нет альбомов.')).toBeInTheDocument();
+        await user.click(screen.getByRole('tab', { name: 'Треки' }));
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=2');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(1);
+
+        first.unmount();
+        const second = render(
+            <MemoryRouter>
+                <AdminMusicPage />
+            </MemoryRouter>,
+        );
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=2');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(1);
+
+        vi.mocked(fetchManageTracks).mockResolvedValue([{ ...draftTrack, coverVersion: 3 }]);
+        second.unmount();
+        render(
+            <MemoryRouter>
+                <AdminMusicPage />
+            </MemoryRouter>,
+        );
+        await waitFor(() => {
+            expect(document.querySelector('img')?.getAttribute('src')).toBe('blob:/api/music/tracks/t1/thumb?v=3');
+        });
+        expect(fetchTrackBlob).toHaveBeenCalledTimes(2);
+        expect(fetchTrackBlob).toHaveBeenLastCalledWith('/api/music/tracks/t1/thumb?v=3');
+        expect(document.querySelector('img')?.getAttribute('src')).not.toBe('blob:/api/music/tracks/t1/thumb?v=2');
+    });
+
     it('показывает русскую ошибку, если фото не открылось', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(prepareCoverFile).mockRejectedValueOnce(
             new Error('Это фото не открылось. Выберите снимок из галереи ещё раз — страница сожмёт его сама.'),
         );
@@ -223,7 +287,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('показывает отказ сервера по обложке', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(createMusicDraft).mockRejectedValueOnce(
             new Error('Обложка больше 2 МБ. Выберите фото ещё раз — страница сожмёт его, если браузер его откроет.'),
         );
@@ -245,7 +308,6 @@ describe('AdminMusicPage', () => {
     });
 
     it('поднимает запись в альбоме кнопкой', async () => {
-        auth.isSuperAdmin = true;
         vi.mocked(fetchManageCollections).mockResolvedValueOnce([
             {
                 id: 'c',
@@ -293,15 +355,14 @@ describe('AdminMusicPage', () => {
                 <AdminMusicPage />
             </MemoryRouter>,
         );
-        expect(await screen.findByLabelText('Сводка за 7 дней')).toHaveTextContent('0 прослушиваний');
-        await user.click(await screen.findByRole('tab', { name: 'Альбомы' }));
+        expect(await screen.findByRole('tab', { name: 'Альбомы' })).toBeInTheDocument();
+        await user.click(screen.getByRole('tab', { name: 'Альбомы' }));
         await user.click(await screen.findByRole('button', { name: 'Состав: Север' }));
         await user.click(screen.getByRole('button', { name: 'Выше: День' }));
         expect(setCollectionTracks).toHaveBeenCalledWith('c', ['b', 'a']);
     });
 
-    it('показывает сводку за 7 дней и счётчики в списках', async () => {
-        auth.isSuperAdmin = true;
+    it('ведёт в статистику и не пишет счётчики на карточках', async () => {
         vi.mocked(fetchManageTracks).mockResolvedValueOnce([
             {
                 id: 't1',
@@ -325,55 +386,20 @@ describe('AdminMusicPage', () => {
                 publishedAt: '2026-11-01T00:00:00.000Z',
                 status: 'published',
             },
-            {
-                id: 'p',
-                type: 'playlist',
-                title: 'Вечер',
-                description: null,
-                hasCover: false,
-                trackCount: 1,
-                publishedAt: '2026-11-01T00:00:00.000Z',
-                status: 'published',
-            },
         ]);
-        vi.mocked(fetchMusicStats).mockResolvedValueOnce({
-            days: 7,
-            summary: {
-                plays: 12,
-                completes: 4,
-                shares: 3,
-                topSources: [{ source: 'instagram', count: 8 }, { source: '', count: 2 }],
-                topTracks: [{ trackId: 't1', title: 'Ночь', plays: 6 }],
-            },
-            tracks: {
-                t1: { plays7d: 6, playsAll: 10, completes7d: 2, completesAll: 4 },
-            },
-            albums: {
-                c: { plays7d: 5, playsAll: 9, completes7d: 1, completesAll: 3 },
-            },
-            playlists: {
-                p: { plays7d: 1, playsAll: 1, completes7d: 0, completesAll: 0 },
-            },
-        });
         const user = userEvent.setup();
         render(
             <MemoryRouter>
                 <AdminMusicPage />
             </MemoryRouter>,
         );
-        const summary = await screen.findByLabelText('Сводка за 7 дней');
-        expect(summary).toHaveTextContent('12 прослушиваний');
-        expect(summary).toHaveTextContent('до конца 4');
-        expect(summary).toHaveTextContent('поделились 3');
-        expect(summary).toHaveTextContent('instagram 8');
-        expect(summary).toHaveTextContent('без метки 2');
-        expect(summary).toHaveTextContent('Ночь 6');
-        expect(screen.getByText('7 дней: 6 прослуш., 2 до конца. Всего: 10 прослуш., 4 до конца')).toBeInTheDocument();
-
+        expect(await screen.findByRole('link', { name: 'Статистика' })).toHaveAttribute('href', '/admin/stats');
+        expect(await screen.findByText('Ночь')).toBeInTheDocument();
+        expect(screen.queryByText(/7 дней:/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/Всего:/)).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Сводка за 7 дней')).not.toBeInTheDocument();
         await user.click(screen.getByRole('tab', { name: 'Альбомы' }));
-        expect(screen.getByText('7 дней: 5 прослуш., 1 до конца. Всего: 9 прослуш., 3 до конца')).toBeInTheDocument();
-
-        await user.click(screen.getByRole('tab', { name: 'Плейлисты' }));
-        expect(screen.getByText('7 дней: 1 прослуш., 0 до конца. Всего: 1 прослуш., 0 до конца')).toBeInTheDocument();
+        expect(screen.getByText('Север')).toBeInTheDocument();
+        expect(screen.queryByText(/7 дней:/)).not.toBeInTheDocument();
     });
 });

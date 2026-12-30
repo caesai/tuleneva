@@ -1,21 +1,21 @@
 /**
- * @file Библиотека музыки супер-админа: треки, альбомы и плейлисты отдельными списками.
- * Сверху сводка прослушиваний за 7 дней, в строках — счётчики. Сервер пускает только super_admin.
+ * @file Библиотека музыки админа: треки, альбомы и плейлисты отдельными списками.
+ * Сводка прослушиваний живёт на /admin/stats. Сервер пускает admin и super_admin.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import {
-    collectionCoverUrl,
+    collectionCoverThumbUrl,
     deleteCollection,
     deleteMusicTrack,
     fetchManageCollections,
     fetchManageTracks,
-    fetchMusicStats,
     fetchTrackBlob,
     publishCollection,
     publishMusicTrack,
     trackAudioUrl,
+    trackCoverThumbUrl,
     trackCoverUrl,
     unpublishCollection,
     unpublishMusicTrack,
@@ -24,6 +24,7 @@ import { CollectionSheet } from '@/pages/AdminMusicPage/CollectionSheet.tsx';
 import { CollectionTracksSheet } from '@/pages/AdminMusicPage/CollectionTracksSheet.tsx';
 import { TrackSheet } from '@/pages/AdminMusicPage/TrackSheet.tsx';
 import {
+    AlbumIcon,
     ListIcon,
     MusicNoteIcon,
     PencilIcon,
@@ -40,7 +41,8 @@ import { Bone } from '@/components/Skeleton/Bone.tsx';
 import { LibrarySkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { useAuth } from '@/hooks/useAuth.ts';
-import type { IMusicCollection, IMusicItemStats, IMusicStats, IMusicTrack } from '@/types/music.types.ts';
+import type { IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
+import { loadDraftCoverThumb, peekDraftCoverThumb } from '@/pages/AdminMusicPage/draftCoverThumb.ts';
 import css from './AdminMusicPage.module.css';
 
 type LibraryTab = 'tracks' | 'albums' | 'playlists';
@@ -85,50 +87,17 @@ const ADD_LABEL: Record<LibraryTab, string> = {
     playlists: 'Новый плейлист',
 };
 
+/** Подпись и значок вкладки. Те же разделы, что были текстом. */
+const TAB_META: Record<LibraryTab, { label: string; Icon: React.FC<{ className?: string }> }> = {
+    tracks: { label: 'Треки', Icon: MusicNoteIcon },
+    albums: { label: 'Альбомы', Icon: AlbumIcon },
+    playlists: { label: 'Плейлисты', Icon: ListIcon },
+};
+
 const EMPTY_COPY: Record<LibraryTab, string> = {
     tracks: 'Пока нет записей.',
     albums: 'Пока нет альбомов.',
     playlists: 'Пока нет плейлистов.',
-};
-
-const ZERO_STATS: IMusicItemStats = {
-    plays7d: 0,
-    playsAll: 0,
-    completes7d: 0,
-    completesAll: 0,
-};
-
-/**
- * «1 прослушивание», «2 прослушивания», «5 прослушиваний».
- * @param count Число
- * @returns Подпись
- */
-const playsLabel = (count: number): string => {
-    const mod10 = count % 10;
-    const mod100 = count % 100;
-    if (mod10 === 1 && mod100 !== 11) {
-        return `${count} прослушивание`;
-    }
-    if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-        return `${count} прослушивания`;
-    }
-    return `${count} прослушиваний`;
-};
-
-/**
- * Две строки счётчика: окно 7 дней и всё время. Фраза не рвётся посередине числа.
- * @param props.stats Счётчики или пусто, тогда нули
- * @returns Абзац
- */
-const ListenCaption: React.FC<{ stats?: IMusicItemStats }> = ({ stats }) => {
-    const item = stats ?? ZERO_STATS;
-    return (
-        <p className={css.listen}>
-            {`7 дней: ${item.plays7d} прослуш., ${item.completes7d} до конца. `}
-            <br />
-            {`Всего: ${item.playsAll} прослуш., ${item.completesAll} до конца`}
-        </p>
-    );
 };
 
 /**
@@ -148,33 +117,36 @@ const ThumbFrame: React.FC<{ src: string | null }> = ({ src }) => (
 
 /**
  * Обложка в списке. Опубликованная — прямой URL с `?v=`.
- * Черновик `<img>` не посылает JWT, поэтому байты качаются с токеном и живут в object URL.
+ * Черновик `<img>` не посылает JWT, поэтому байты качаются с токеном.
+ * Повтор того же `?v=` берёт уже скачанный blob; новая версия — новый запрос.
  * @param props.src Адрес обложки или null
  * @param props.draft Черновик: нужен токен
  * @returns Квадрат
  */
 const CoverThumb: React.FC<{ src: string | null; draft: boolean }> = ({ src, draft }) => {
-    const [blobUrl, setBlobUrl] = useState<string | null>(null);
+    const [blobUrl, setBlobUrl] = useState<string | null>(
+        () => (draft && src ? peekDraftCoverThumb(src) : null),
+    );
 
     useEffect(() => {
         if (!draft || !src) {
+            setBlobUrl(null);
+            return undefined;
+        }
+        const cached = peekDraftCoverThumb(src);
+        if (cached) {
+            setBlobUrl(cached);
             return undefined;
         }
         let active = true;
-        let objectUrl: string | null = null;
-        void fetchTrackBlob(src).then((url) => {
-            if (!active) {
-                URL.revokeObjectURL(url);
-                return;
+        setBlobUrl(null);
+        void loadDraftCoverThumb(src).then((url) => {
+            if (active) {
+                setBlobUrl(url);
             }
-            objectUrl = url;
-            setBlobUrl(url);
         }).catch(() => undefined);
         return () => {
             active = false;
-            if (objectUrl) {
-                URL.revokeObjectURL(objectUrl);
-            }
         };
     }, [draft, src]);
 
@@ -204,8 +176,6 @@ export const AdminMusicPage: React.FC = () => {
     const { capabilities, isLoading, authStatus } = useAuth();
     const [tracks, setTracks] = useState<IMusicTrack[]>([]);
     const [collections, setCollections] = useState<IMusicCollection[]>([]);
-    const [stats, setStats] = useState<IMusicStats | null>(null);
-    const [statsError, setStatsError] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
     /** Первая загрузка уже дошла до конца: повтор не прячет списки. */
     const [seenLibrary, setSeenLibrary] = useState(false);
@@ -246,19 +216,6 @@ export const AdminMusicPage: React.FC = () => {
             ]);
             setTracks(nextTracks);
             setCollections(nextCollections);
-            try {
-                setStats(await fetchMusicStats().catch((err: unknown) => {
-                    const status = (err as { status?: number }).status;
-                    if (status === 401 || status === 403) {
-                        return fetchMusicStats();
-                    }
-                    throw err;
-                }));
-                setStatsError(null);
-            } catch {
-                setStats(null);
-                setStatsError('Статистика не загрузилась.');
-            }
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Не удалось загрузить записи.');
         } finally {
@@ -267,11 +224,11 @@ export const AdminMusicPage: React.FC = () => {
     }, []);
 
     useEffect(() => {
-        if (isLoading || authStatus === 'loading' || !capabilities.isSuperAdmin) {
+        if (isLoading || authStatus === 'loading' || !capabilities.isAdmin) {
             return;
         }
         void load();
-    }, [authStatus, capabilities.isSuperAdmin, isLoading, load]);
+    }, [authStatus, capabilities.isAdmin, isLoading, load]);
 
     useEffect(() => {
         if (!loading) {
@@ -397,7 +354,7 @@ export const AdminMusicPage: React.FC = () => {
     if (isLoading || authStatus === 'loading') {
         return (
             <main className={css.page}>
-                <AppHeader title="Музыка" backTo="/admin" backLabel="Назад" />
+                <AppHeader title="Музыка" backTo="/admin" backLabel="К разделам" />
                 <div className={css.body}>
                     <SkeletonSlot pending label="Загрузка записей" skeleton={<LibrarySkeleton />} />
                 </div>
@@ -405,11 +362,11 @@ export const AdminMusicPage: React.FC = () => {
         );
     }
 
-    if (!capabilities.isSuperAdmin) {
+    if (!capabilities.isAdmin) {
         return (
             <main className={css.page}>
-                <p>Публиковать музыку может только супер-админ.</p>
-                <Link to="/admin">К пользователям</Link>
+                <p>Публиковать музыку может только администратор.</p>
+                <Link to="/admin">К разделам</Link>
             </main>
         );
     }
@@ -431,7 +388,10 @@ export const AdminMusicPage: React.FC = () => {
 
     return (
         <main className={css.page}>
-            <AppHeader title="Музыка" backTo="/admin" backLabel="Назад">
+            <AppHeader title="Музыка" backTo="/admin" backLabel="К разделам">
+                <Link className={css.navLink} to="/admin/stats">
+                    Статистика
+                </Link>
                 <button
                     type="button"
                     className={css.addButton}
@@ -452,41 +412,23 @@ export const AdminMusicPage: React.FC = () => {
                     skeleton={<LibrarySkeleton />}
                 >
                 <>
-                {stats ? (
-                    <section className={css.summary} aria-label="Сводка за 7 дней">
-                        <h2 className={css.summaryTitle}>За 7 дней</h2>
-                        <p className={css.summaryMetrics}>
-                            <span>{playsLabel(stats.summary.plays)}</span>
-                            <span>{`до конца ${stats.summary.completes}`}</span>
-                            <span>{`поделились ${stats.summary.shares}`}</span>
-                        </p>
-                        <p className={css.summaryLine}>
-                            {stats.summary.topSources.length > 0
-                                ? `Источники: ${stats.summary.topSources.map((item) => `${item.source || 'без метки'} ${item.count}`).join(', ')}`
-                                : 'Источники: пока нет'}
-                        </p>
-                        <p className={css.summaryLine}>
-                            {stats.summary.topTracks.length > 0
-                                ? `Записи: ${stats.summary.topTracks.map((item) => `${item.title} ${item.plays}`).join(', ')}`
-                                : 'Записи: пока нет'}
-                        </p>
-                    </section>
-                ) : statsError ? (
-                    <p className={css.summaryLine} role="status">{statsError}</p>
-                ) : null}
                 <div className={css.tabs} role="tablist" aria-label="Разделы библиотеки">
-                    {(['tracks', 'albums', 'playlists'] as const).map((item) => (
-                        <button
-                            key={item}
-                            type="button"
-                            role="tab"
-                            className={css.tab}
-                            aria-selected={tab === item}
-                            onClick={() => selectTab(item)}
-                        >
-                            {item === 'tracks' ? 'Треки' : item === 'albums' ? 'Альбомы' : 'Плейлисты'}
-                        </button>
-                    ))}
+                    {(['tracks', 'albums', 'playlists'] as const).map((item) => {
+                        const meta = TAB_META[item];
+                        return (
+                            <button
+                                key={item}
+                                type="button"
+                                role="tab"
+                                className={css.tab}
+                                aria-selected={tab === item}
+                                onClick={() => selectTab(item)}
+                            >
+                                <meta.Icon className={css.tabIcon} />
+                                {meta.label}
+                            </button>
+                        );
+                    })}
                 </div>
 
                 {error && sheet === null ? <p ref={errorRef} className={css.error} role="alert">{error}</p> : null}
@@ -512,7 +454,7 @@ export const AdminMusicPage: React.FC = () => {
                             return (
                                 <li key={track.id} className={css.row}>
                                     <CoverThumb
-                                        src={track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : null}
+                                        src={track.hasCover ? trackCoverThumbUrl(track.id, track.coverVersion) : null}
                                         draft={!published}
                                     />
                                     <div className={css.rowMain}>
@@ -521,7 +463,6 @@ export const AdminMusicPage: React.FC = () => {
                                             {meta ? <span className={css.rowMetaText}>{meta}</span> : null}
                                             <StatusMark published={published} />
                                         </p>
-                                        {stats ? <ListenCaption stats={stats.tracks[track.id]} /> : null}
                                     </div>
                                     <div className={css.rowActions}>
                                         <button
@@ -594,7 +535,7 @@ export const AdminMusicPage: React.FC = () => {
                             return (
                                 <li key={collection.id} className={css.row}>
                                     <CoverThumb
-                                        src={collection.hasCover ? collectionCoverUrl(collection.id, collection.coverVersion) : null}
+                                        src={collection.hasCover ? collectionCoverThumbUrl(collection.id, collection.coverVersion) : null}
                                         draft={!published}
                                     />
                                     <div className={css.rowMain}>
@@ -603,11 +544,6 @@ export const AdminMusicPage: React.FC = () => {
                                             <span className={css.rowMetaText}>{countLabel(collection.trackCount)}</span>
                                             <StatusMark published={published} />
                                         </p>
-                                        {stats ? (
-                                            <ListenCaption
-                                                stats={(collection.type === 'album' ? stats.albums : stats.playlists)[collection.id]}
-                                            />
-                                        ) : null}
                                     </div>
                                     <div className={css.rowActions}>
                                         {published ? (

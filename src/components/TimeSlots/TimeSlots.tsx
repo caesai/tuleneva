@@ -4,7 +4,8 @@ import classNames from 'classnames';
 import css from '@/components/TimeSlots/TimeSlots.module.css';
 import type { IHour } from '@/types/timetable.types.ts';
 import { SafeAvatar } from '@/components/SafeAvatar/SafeAvatar.tsx';
-import { AVAILABLE_HOURS, isSlotInPast } from '../../../shared/studioHours.ts';
+import { AVAILABLE_HOURS } from '../../../shared/studioHours.ts';
+import { resolveScheduleSlotRules } from '@/lib/scheduleRules.ts';
 
 /**
  * Свойства компонента TimeSlots.
@@ -20,12 +21,14 @@ interface TimeSlotsProps {
     onHourClick: (hour: string) => void;
     /** ID текущего авторизованного пользователя */
     currentUserId: string;
-    /** Флаг, указывающий, является ли текущий пользователь администратором */
+    /** admin или super_admin: может снимать чужие и прошедшие брони */
     isAdmin: boolean;
-    /** Флаг, указывающий, является ли выбранная дата прошедшей (блокирует взаимодействие) */
-    isSelectedDayBeforeToday: boolean;
+    /** Подтверждённый участник. Сетка открывается только таким людям. */
+    canManageBookings?: boolean;
     /** Выбранная дата DD/MM/YYYY (для проверки прошедших слотов по Москве) */
     selectedDateDdMmYyyy: string;
+    /** День закрыт: свободный слот нельзя занять, уже стоящая бронь остаётся. */
+    isDayClosed: boolean;
 }
 
 const getAvatarFallback = (username?: string): string => {
@@ -43,6 +46,8 @@ const getAvatarFallback = (username?: string): string => {
  * - Отображает занятые слоты специальным стилем.
  * - Подсвечивает собственные бронирования пользователя.
  * - Блокирует взаимодействие с чужими бронированиями (если не админ) и прошедшими датами.
+ * - Админ может выбрать уже занятый прошедший слот, чтобы его отменить.
+ *   Свободный прошедший слот по-прежнему нельзя забронировать.
  *
  * @param props - Свойства компонента.
  */
@@ -54,39 +59,26 @@ export const TimeSlots: React.FC<TimeSlotsProps> = (
         onHourClick,
         currentUserId,
         isAdmin,
-        isSelectedDayBeforeToday,
+        canManageBookings = true,
         selectedDateDdMmYyyy,
+        isDayClosed,
     },
 ) => {
-    /**
-     * Проверяет, прошло ли уже время слота по Москве.
-     * @param slotHour - Время слота в формате "HH:00"
-     * @returns true, если слот уже начался или прошёл
-     */
-    const isSlotTimePassed = (slotHour: string): boolean =>
-        isSlotInPast(selectedDateDdMmYyyy, slotHour);
-
     return (
         <div className={css.timeSlotContainer}>
             {AVAILABLE_HOURS.map(hour => {
-                // Поиск бронирования для текущего часа
-                const booking = bookedHours.find(b => b.hour === hour);
-                const isBooked = !!booking;
-                const isMyBooking = String(booking?.userId) === String(currentUserId);
-
-                // Определение, может ли пользователь отменить этот слот (свой или если админ)
-                // Приводим ID к строке для корректного сравнения (так как с бэка может прийти в разном формате)
-                const canCancel = isBooked && (isAdmin || String(booking?.userId) === String(currentUserId));
-
-                // Состояния выбора
+                const slot = resolveScheduleSlotRules({
+                    hour,
+                    bookedHours,
+                    currentUserId,
+                    isAdmin,
+                    canManageBookings,
+                    selectedDateDdMmYyyy,
+                    isDayClosed,
+                });
                 const isSelectedForBooking = selectedHours.includes(hour);
                 const isSelectedForCancellation = hoursToCancel.includes(hour);
-                const rehearsalType = booking?.rehearsalType ?? 'rehearsal';
-
-                // Слот недоступен, если:
-                // 1. Занят кем-то другим и пользователь не админ, ИЛИ
-                // 2. Сегодняшний день и время слота уже прошло
-                const isDisabledForBooking = (isBooked && !canCancel) || isSlotTimePassed(hour);
+                const slotState = slot.isBooked ? 'занят' : (isDayClosed ? 'день закрыт' : 'свободен');
 
                 return (
                     <button
@@ -94,29 +86,28 @@ export const TimeSlots: React.FC<TimeSlotsProps> = (
                         className={classNames(
                             css.timeSlot,
                             {
-                                [css.booked]: isBooked,
-                                [css.selected]: isSelectedForBooking && !isBooked,
-                                [css.cancelRehearsal]: isSelectedForCancellation && rehearsalType === 'rehearsal',
-                                [css.cancelRecording]: isSelectedForCancellation && rehearsalType === 'recording',
-                                [css.cancelShooting]: isSelectedForCancellation && rehearsalType === 'shooting',
-                                [css.myBooking]: isMyBooking && !isSelectedForCancellation,
+                                [css.booked]: slot.isBooked,
+                                [css.dayClosed]: isDayClosed && !slot.isBooked,
+                                [css.selected]: isSelectedForBooking && !slot.isBooked,
+                                [css.cancelRehearsal]: isSelectedForCancellation && slot.rehearsalType === 'rehearsal',
+                                [css.cancelRecording]: isSelectedForCancellation && slot.rehearsalType === 'recording',
+                                [css.cancelShooting]: isSelectedForCancellation && slot.rehearsalType === 'shooting',
+                                [css.myBooking]: slot.isBookedByCurrentUser && !isSelectedForCancellation,
                             },
                         )}
                         onClick={() => {
-                            // Разрешаем клик, если это отмена доступного слота или бронирование свободного,
-                            // и если дата не в прошлом
-                            if ((canCancel || !isBooked) && !isSelectedDayBeforeToday) {
+                            if (slot.isClickable) {
                                 onHourClick(hour);
                             }
                         }}
-                        disabled={isDisabledForBooking}
+                        disabled={slot.isDisabled}
                         aria-pressed={isSelectedForBooking || isSelectedForCancellation}
-                        aria-label={`Слот ${hour}, ${isBooked ? 'занят' : 'свободен'}`}
+                        aria-label={`Слот ${hour}, ${slotState}`}
                     >
-                        {isBooked ? (
+                        {slot.isBooked ? (
                             <SafeAvatar
-                                src={booking?.userPhotoUrl}
-                                fallback={getAvatarFallback(booking?.username)}
+                                src={slot.booking?.userPhotoUrl}
+                                fallback={getAvatarFallback(slot.booking?.username)}
                                 timeoutMs={1200}
                                 sx={{ width: 24, height: 24, fontSize: 12 }}
                             />

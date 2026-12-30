@@ -17,9 +17,29 @@
     pointer-events: none;
 }
 
-.guitar {
+.guitar,
+.lock {
     display: block;
     font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif;
     font-size: 13px;
     line-height: 1;
+}
+
+.lock {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    left: 1px;
+    font-size: 11px;
+    pointer-events: none;
+}
+
+.closedDay:global(.MuiPickersDay-root) {
+    background-color: #f6eeee;
+    color: #6b2424;
+}
+
+.closedDay:global(.MuiPickersDay-root.Mui-selected) {
+    background-color: #6b2424;
+    color: #fff;
 }

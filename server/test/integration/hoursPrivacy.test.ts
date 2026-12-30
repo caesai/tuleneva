@@ -9,13 +9,14 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type TestApp,
 } from '../helpers/testApp';
 
 /**
  * GET /api/hours: PII только для участника (role !== guest).
  */
 describe('GET /api/hours privacy', () => {
-    let app;
+    let app: TestApp;
     const date = '20/06/2030';
 
     beforeAll(async () => {

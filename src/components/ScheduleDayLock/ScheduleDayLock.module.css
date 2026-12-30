@@ -1,0 +1,31 @@
+/**
+ * @file Замок в шапке: тот же размер, что у почты и щита.
+ */
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: none;
+    border-radius: 12px;
+    background: transparent;
+    color: #111;
+    cursor: pointer;
+}
+
+.buttonClosed {
+    color: #6b2424;
+}
+
+.button:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+.icon {
+    width: 22px;
+    height: 22px;
+    display: block;
+}

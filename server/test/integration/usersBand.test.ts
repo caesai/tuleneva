@@ -12,10 +12,11 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type TestApp,
 } from '../helpers/testApp';
 
 describe('admin user band', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -48,8 +49,8 @@ describe('admin user band', () => {
             .get('/api/users')
             .set(authHeader(admin));
 
-        const row = res.body.find((user) => user.username === 'anya');
+        const row = res.body.find((user: { username?: string }) => user.username === 'anya');
         expect(row.bandName).toBe('Север');
-        expect(res.body.find((user) => user.username === 'testuser').bandName).toBeNull();
+        expect(res.body.find((user: { username?: string }) => user.username === 'testuser').bandName).toBeNull();
     });
 });

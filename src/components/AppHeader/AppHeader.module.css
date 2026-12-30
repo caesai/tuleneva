@@ -1,5 +1,9 @@
 /**
  * @file Верхняя шапка расписания и админки. Липкая, с учётом выреза и шапки Telegram.
+ * barHold — только страницы музыки с крупной обложкой. Вебвью Telegram на iOS
+ * не обрезает прокрутку (`clipsToBounds = false`), и обложка рисуется над шапкой.
+ * Фон самой липкой коробки продолжается на 200px выше экрана и держится при инерции.
+ * Отрицательный margin той же высоты не сдвигает страницу в обычном браузере.
  */
 .bar {
     position: sticky;
@@ -19,6 +23,13 @@
     padding-left: calc(8px + max(env(safe-area-inset-left, 0px), var(--tg-viewport-content-safe-area-inset-left, 0px)));
     background: #fff;
     border-bottom: 1px solid #e6e6e6;
+}
+
+.barHold {
+    --header-bleed: 200px;
+    top: calc(-1 * var(--header-bleed));
+    margin-top: calc(-1 * var(--header-bleed));
+    padding-top: calc(var(--header-bleed) + 8px + max(env(safe-area-inset-top, 0px), var(--tg-viewport-content-safe-area-inset-top, 0px)));
 }
 
 .lead {

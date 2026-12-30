@@ -29,7 +29,7 @@ describe('prepareCoverFile', () => {
         vi.unstubAllGlobals();
     });
 
-    it('ужимает широкий кадр до 1500px и отдаёт JPEG', async () => {
+    it('ужимает широкий кадр до 1200px и отдаёт JPEG', async () => {
         vi.stubGlobal('createImageBitmap', vi.fn(async () => ({
             width: 4032,
             height: 3024,
@@ -43,7 +43,7 @@ describe('prepareCoverFile', () => {
         expect(prepared.type).toBe('image/jpeg');
         expect(prepared.name).toBe('IMG_2042.jpg');
         expect(prepared.size).toBe(80_000);
-        expect(sizes[0]).toEqual({ width: 1500, height: 1125 });
+        expect(sizes[0]).toEqual({ width: 1200, height: 900 });
     });
 
     it('снижает качество и размер, пока JPEG не влезет в 2 МБ', async () => {
@@ -59,7 +59,7 @@ describe('prepareCoverFile', () => {
         const prepared = await prepareCoverFile(new File([new Uint8Array(4)], 'photo.jpg', { type: 'image/jpeg' }));
 
         expect(prepared.size).toBe(40_000);
-        expect(sizes.map((size) => size.width)).toEqual([1500, 1100]);
+        expect(sizes.map((size) => size.width)).toEqual([1200, 1100]);
     });
 
     it('сообщает по-русски, если браузер не открыл файл', async () => {

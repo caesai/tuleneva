@@ -6,15 +6,28 @@
 const DEFAULT_TIMEOUT_MS = 8000;
 
 /**
+ * Поля админа, которые нужны рассылке.
+ * `User.find` здесь приходит из опций с типом `any`, поэтому срез задан явно.
+ */
+interface NotifyAdminRow {
+    telegram_id?: number | null;
+}
+
+/**
  * Формирует краткое описание ошибки для логов (без полного FetchError).
  * @param {unknown} err
  * @returns {string}
  */
-const formatNotifyError = (err) => {
+const formatNotifyError = (err: unknown) => {
     if (!err || typeof err !== 'object') {
         return String(err);
     }
-    const e = /** @type {{ code?: string, errno?: string, name?: string, message?: string }} */ (err);
+    const e = err as {
+        code?: string;
+        errno?: string;
+        name?: string;
+        message?: string;
+    };
     const code = e.code || e.errno || e.name || 'Error';
     const message = typeof e.message === 'string' ? e.message.split('\n')[0] : String(err);
     return `${code}: ${message}`;
@@ -25,7 +38,7 @@ const formatNotifyError = (err) => {
  * @param {Promise<unknown>} promise
  * @returns {void}
  */
-const safeNotify = (promise) => {
+const safeNotify = (promise: Promise<unknown>) => {
     void Promise.resolve(promise).catch((err) => {
         console.error('Background telegram notify failed:', formatNotifyError(err));
     });
@@ -103,9 +116,9 @@ const createNotifyAdmins = ({ bot, User, timeoutMs = DEFAULT_TIMEOUT_MS }: any) 
             return;
         }
 
-        const targets = admins.filter((admin) => admin.telegram_id);
+        const targets = admins.filter((admin: NotifyAdminRow) => admin.telegram_id);
         await Promise.allSettled(
-            targets.map(async (admin) => {
+            targets.map(async (admin: NotifyAdminRow) => {
                 try {
                     await sendTelegramMessage(bot, admin.telegram_id, message, extra, timeoutMs);
                 } catch (err) {

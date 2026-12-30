@@ -23,6 +23,17 @@ describe('readBookFailure', () => {
         expect(failure.rejectedHours).toEqual(['14:00']);
     });
 
+    it('maps a closed day before the generic conflict', async () => {
+        const failure = await readBookFailure(bookResponse(409, {
+            error: 'Studio is closed on this day.',
+            closed: true,
+            closedHours: ['14:00', '15:00'],
+        }));
+
+        expect(failure.message).toBe('В этот день студия закрыта.');
+        expect(failure.rejectedHours).toEqual(['14:00', '15:00']);
+    });
+
     it('maps past and off-grid hours from a 400', async () => {
         const past = await readBookFailure(bookResponse(400, {
             error: 'Cannot book past time slots.',

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+    formatClosureNotice,
     formatDayBookings,
     formatFreeSlots,
     formatMyBookings,
@@ -38,10 +39,46 @@ describe('scheduleMessages', () => {
         expect(text).not.toContain('Other');
     });
 
+    it('formatDayBookings does not call a closed empty day free', () => {
+        const text = formatDayBookings('15/06/2030', [], 'Сегодня', {
+            closed: true,
+            note: 'ремонт',
+        });
+        expect(text).toContain('Студия закрыта');
+        expect(text).toContain('ремонт');
+        expect(text).not.toContain('Свободно');
+    });
+
+    it('formatDayBookings keeps existing bookings on a closed day', () => {
+        const text = formatDayBookings('15/06/2030', [
+            { hour: '14:00', username: 'alice', band_name: 'Band' },
+        ], 'Завтра', { closed: true });
+        expect(text).toContain('Студия закрыта');
+        expect(text).toContain('14:00 - 15:00 — занято');
+        expect(text).not.toContain('alice');
+        expect(text).not.toContain('Свободно');
+    });
+
     it('formatFreeSlots excludes booked hours', () => {
         const text = formatFreeSlots('15/06/2030', [{ hour: '12:00' }]);
         expect(text).not.toMatch(/\b12:00\b/);
         expect(text).toContain('13:00');
+    });
+
+    it('formatFreeSlots does not list hours when the day is closed', () => {
+        const text = formatFreeSlots('15/06/2030', [], { closed: true, note: 'ремонт' });
+        expect(text).toContain('Студия закрыта');
+        expect(text).toContain('ремонт');
+        expect(text).not.toContain('13:00');
+        expect(text).not.toContain('Свободно');
+    });
+
+    it('formatClosureNotice keeps the booking and does not cancel it', () => {
+        const text = formatClosureNotice('15/06/2030', 'ремонт');
+        expect(text).toContain('15.06.2030');
+        expect(text).toContain('сохраняется');
+        expect(text).toContain('ремонт');
+        expect(text.toLowerCase()).not.toContain('отмен');
     });
 
     it('formatMyBookings empty', () => {

@@ -20,6 +20,8 @@ import {
     sendTelegramMessage,
     DEFAULT_TIMEOUT_MS,
 } from './notifications/telegramNotify';
+import { createNotifyOwner, createNotifyOwnerReceipts } from './contact/notifyOwner';
+import { parseBotUsername } from './contact/replyToken';
 import {
     createBot,
     startBotTransport,
@@ -27,8 +29,10 @@ import {
 } from './telegram/createBot';
 import { createBroadcast } from './realtime/createBroadcast';
 import { isStealthMode } from './config/stealthMode';
+import { caughtLog } from './caughtError';
 import { authorizeListedSocket } from './auth/calendarAccess';
 import { createObjectStorageFromEnv } from './storage/createObjectStorage';
+import { backfillMusicSlugs } from './music/musicSlugs';
 
 const serverDir = path.dirname(fileURLToPath(import.meta.url));
 
@@ -75,6 +79,24 @@ if (STUDIO_CHAT_ID) {
     console.log('Studio chat id(s):', STUDIO_CHAT_ID);
 }
 /**
+ * Личка для писем с главной. Пусто — только telegram_id пользователей super_admin.
+ * STUDIO_CHAT_ID сюда не подставляется: общий чат эти письма не получает.
+ */
+const CONTACT_CHAT_ID = (() => {
+    const raw = process.env.CONTACT_CHAT_ID;
+    if (raw == null || String(raw).trim() === '') {
+        return null;
+    }
+    const cleaned = String(raw).trim().replace(/^['"]|['"]$/g, '');
+    if (/^-?\d+$/.test(cleaned)) {
+        return Number(cleaned);
+    }
+    return cleaned;
+})();
+if (CONTACT_CHAT_ID != null) {
+    console.log('Contact chat id:', CONTACT_CHAT_ID);
+}
+/**
  * Куда Telegram шлёт апдейты.
  * При кастомном TELEGRAM_API_ROOT (прокси) никогда не ставим webhook на сам VPS —
  * Telegram до Yandex часто получает Connection timed out.
@@ -91,6 +113,11 @@ const TELEGRAM_WEBHOOK_URL = (() => {
     return null;
 })();
 const miniAppUrl = 'https://t.me/tuleneva25_bot';
+/**
+ * Имя бота для ссылки «получить ответ в Telegram».
+ * TELEGRAM_BOT_USERNAME перекрывает имя из miniAppUrl. Пустое значение после разбора — ссылку не отдаём.
+ */
+const BOT_USERNAME = parseBotUsername(process.env.TELEGRAM_BOT_USERNAME) || parseBotUsername(miniAppUrl);
 
 if (TELEGRAM_WEBHOOK_SECRET) {
     console.log(
@@ -134,15 +161,53 @@ mongoose.connect(MONGO_URI)
                 console.error('Identity migration failed:', e);
             }
         }
+        try {
+            const assigned = await backfillMusicSlugs();
+            if (assigned > 0) {
+                console.log(`Assigned ${assigned} music slugs`);
+            }
+        } catch (e) {
+            console.error('Music slug backfill failed:', e);
+        }
     })
     .catch((err) => console.error('MongoDB connection failed:', err.message));
+
+/** Заполняется после создания бота: обработчики читают поля в момент апдейта. */
+const contactBot: {
+    notifyOwnerReceipts?: (text: string) => Promise<{ delivered: boolean; receipts: Array<{ chatId: number; messageId: number }> }>;
+    sendVisitor?: (chatId: number, text: string) => Promise<unknown>;
+} = {};
 
 const bot = createBot({
     botToken: BOT_TOKEN,
     apiRoot: TELEGRAM_API_ROOT,
     webAppBaseUrl: WEB_APP_BASE_URL,
     studioChatId: STUDIO_CHAT_ID,
+    contactBot,
 });
+
+/**
+ * Сообщение гостю с главной. Пустой ответ Telegram считается ошибкой доставки.
+ * @param chatId Личка гостя
+ * @param text Текст бота
+ * @returns Результат sendMessage
+ */
+const sendVisitorReply = async (chatId: number, text: string): Promise<unknown> => {
+    const sent = await sendTelegramMessage(bot, chatId, text, undefined, TELEGRAM_NOTIFY_TIMEOUT_MS);
+    if (sent == null) {
+        throw new Error('telegram send skipped');
+    }
+    return sent;
+};
+
+const notifyOwnerReceipts = createNotifyOwnerReceipts({
+    bot,
+    User,
+    timeoutMs: TELEGRAM_NOTIFY_TIMEOUT_MS,
+    chatId: CONTACT_CHAT_ID,
+});
+contactBot.notifyOwnerReceipts = notifyOwnerReceipts;
+contactBot.sendVisitor = sendVisitorReply;
 
 /**
  * Уведомляет админов в личный чат (параллельно, с таймаутом).
@@ -167,6 +232,18 @@ const notifyAdmins = createNotifyAdmins({
 const notifyUser = (chatId: string | number, text: string, extra?: object): Promise<unknown> =>
     sendTelegramMessage(bot, chatId, text, extra, TELEGRAM_NOTIFY_TIMEOUT_MS);
 
+/**
+ * Пинг о письме с главной. true, если Telegram принял хотя бы одну отправку.
+ * @param text Текст без разметки
+ * @returns Доставлено ли
+ */
+const notifyOwner = createNotifyOwner({
+    bot,
+    User,
+    timeoutMs: TELEGRAM_NOTIFY_TIMEOUT_MS,
+    chatId: CONTACT_CHAT_ID,
+});
+
 const stealthMode = isStealthMode();
 const { publish, attach } = createBroadcast(stealthMode ? {
     authorize: (raw) => authorizeListedSocket(raw, {
@@ -189,6 +266,9 @@ const app = createApp({
     webAppBaseUrl: WEB_APP_BASE_URL,
     notifyAdmins,
     notifyUser,
+    notifyOwner,
+    botUsername: BOT_USERNAME,
+    sendVisitorReply,
     broadcastUpdate: publish,
     telegramBot: TELEGRAM_WEBHOOK_SECRET ? bot : null,
     telegramWebhookSecret: TELEGRAM_WEBHOOK_SECRET,
@@ -228,7 +308,7 @@ const gracefulShutdown = (signal: string) => {
             await mongoose.connection.close();
             console.log('MongoDB connection closed');
         } catch (err) {
-            console.error('MongoDB close failed:', err?.message || err);
+            console.error('MongoDB close failed:', caughtLog(err));
         }
 
         clearTimeout(forceTimer);

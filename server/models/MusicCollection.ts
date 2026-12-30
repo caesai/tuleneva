@@ -20,6 +20,12 @@ export interface MusicCollectionDoc {
     coverContentType?: string | null;
     /** Сколько раз записана обложка. Нет поля у старых документов — ноль. */
     coverVersion?: number;
+    /**
+     * Публичный адрес /music/album/:slug или /music/playlist/:slug.
+     * Пусто у черновика. После публикации не меняется вместе с названием.
+     * Одна и та же строка может быть и у альбома, и у плейлиста.
+     */
+    slug?: string | null;
     trackIds: Types.ObjectId[];
     publishedAt?: Date | null;
     createdBy: Types.ObjectId;
@@ -50,6 +56,7 @@ const musicCollectionSchema = new mongoose.Schema(
         coverKey: { type: String, default: null },
         coverContentType: { type: String, default: null },
         coverVersion: { type: Number, default: 0, min: 0 },
+        slug: { type: String, default: null, maxlength: 80 },
         trackIds: {
             type: [{ type: mongoose.Schema.Types.ObjectId, ref: 'MusicTrack' }],
             default: [],
@@ -59,6 +66,16 @@ const musicCollectionSchema = new mongoose.Schema(
         updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
     },
     { timestamps: true },
+);
+
+/** Уникален внутри type. Альбом и плейлист могут делить одну строку. */
+musicCollectionSchema.index(
+    { type: 1, slug: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { slug: { $type: 'string' } },
+        name: 'music_collection_type_slug_unique',
+    },
 );
 
 const MusicCollection =

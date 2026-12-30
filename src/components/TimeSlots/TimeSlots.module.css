@@ -35,6 +35,12 @@
     border-color: #111;
 }
 
+.dayClosed {
+    background: #f6eeee;
+    color: #8a6a6a;
+    border-color: #e4cfcf;
+}
+
 .booked {
     background: #fafafa;
     border-color: #d0d0d0;

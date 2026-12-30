@@ -13,6 +13,7 @@ import css from '@/components/TimeTableDayTabs/TimeTableDayTabs.module.css';
 export interface ITimeTableDayTabsProps {
     activeTab: string;
     hasBookedHours: boolean;
+    /** Сетка часов доступна: бронь на сегодня/будущее или отмена админом на прошедшем дне с бронями. */
     canManageSelectedDate: boolean;
     selectedDate: Moment | null;
     bookedHours: IHour[];
@@ -22,7 +23,10 @@ export interface ITimeTableDayTabsProps {
     canViewUserDetails: boolean;
     currentUserId: string;
     isAdmin: boolean;
-    isSelectedDayBeforeToday: boolean;
+    /** Подтверждённый участник: сетка часов открывается только таким людям. */
+    canManageBookings: boolean;
+    /** День закрыт: свободные слоты не бронируются. */
+    isDayClosed: boolean;
     /** Дата выбранного дня DD/MM/YYYY */
     selectedDateDdMmYyyy: string;
     onScheduleModeChange: (_event: React.SyntheticEvent, value: string) => void;
@@ -44,7 +48,8 @@ export const TimeTableDayTabs: React.FC<ITimeTableDayTabsProps> = ({
     canViewUserDetails,
     currentUserId,
     isAdmin,
-    isSelectedDayBeforeToday,
+    canManageBookings,
+    isDayClosed,
     selectedDateDdMmYyyy,
     onScheduleModeChange,
     onHourClick,
@@ -77,7 +82,8 @@ export const TimeTableDayTabs: React.FC<ITimeTableDayTabsProps> = ({
                         onHourClick={onHourClick}
                         currentUserId={currentUserId}
                         isAdmin={isAdmin}
-                        isSelectedDayBeforeToday={isSelectedDayBeforeToday}
+                        canManageBookings={canManageBookings}
+                        isDayClosed={isDayClosed}
                         selectedDateDdMmYyyy={selectedDateDdMmYyyy}
                     />
                 </TabPanel>

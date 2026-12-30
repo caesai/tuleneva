@@ -1,5 +1,5 @@
 /**
- * @file Публичные события /music: проверка тела, дедупликация, стелс и сводка только супер-админу.
+ * @file Публичные события /music: проверка тела, дедупликация, стелс и сводка для admin и super_admin.
  */
 import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
@@ -15,13 +15,15 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type AuthUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const session = '11111111-1111-4111-8111-111111111111';
 const otherSession = '22222222-2222-4222-8222-222222222222';
 
 describe('music events', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -36,7 +38,7 @@ describe('music events', () => {
         app = createTestApp();
     });
 
-    const publishTrack = async (user, title = 'Ночь') => {
+    const publishTrack = async (user: AuthUser, title = 'Ночь') => {
         const track = await MusicTrack.create({
             title,
             credits: 'Север',
@@ -50,7 +52,7 @@ describe('music events', () => {
         return String(track._id);
     };
 
-    const publishCollection = async (user, type: 'album' | 'playlist', title: string) => {
+    const publishCollection = async (user: AuthUser, type: 'album' | 'playlist', title: string) => {
         const collection = await MusicCollection.create({
             type,
             title,
@@ -83,6 +85,7 @@ describe('music events', () => {
             { type: 'share', sessionId: session },
             { type: 'play_start', sessionId: session, trackId, source: 'hello world' },
             { type: 'play_start', sessionId: session, trackId, note: 'лишнее' },
+            { type: 'download', sessionId: session, trackId },
         ];
         for (const body of cases) {
             const res = await request(app).post('/api/music/events').send(body);
@@ -246,9 +249,10 @@ describe('music events', () => {
         expect(limited.body.message).toMatch(/Слишком много/);
     });
 
-    it('отдаёт сводку только супер-админу и не светит сессии', async () => {
+    it('отдаёт сводку админу и супер-админу и не светит сессии', async () => {
         const owner = await seedUser({ role: 'super_admin' });
         const admin = await seedUser({ role: 'admin' });
+        const guest = await seedUser({ role: 'guest' });
         const member = await seedUser({ role: 'user' });
         const night = await publishTrack(owner, 'Ночь');
         const dawn = await publishTrack(owner, 'Рассвет');
@@ -283,40 +287,55 @@ describe('music events', () => {
 
         expect((await request(app).get('/api/music/admin/stats')).status).toBe(401);
         expect((await request(app).get('/api/music/admin/stats').set(authHeader(member))).status).toBe(403);
-        expect((await request(app).get('/api/music/admin/stats').set(authHeader(admin))).status).toBe(403);
+        expect((await request(app).get('/api/music/admin/stats').set(authHeader(guest))).status).toBe(403);
+        expect((await request(app).get('/api/music/admin/stats').set(authHeader(owner))).status).toBe(200);
 
-        const stats = await request(app).get('/api/music/admin/stats').set(authHeader(owner));
+        const stats = await request(app).get('/api/music/admin/stats').set(authHeader(admin));
         expect(stats.status).toBe(200);
         expect(stats.headers['cache-control']).toBe('no-store');
         const body = MusicStatsResponseSchema.parse(stats.body);
-        expect(body.days).toBe(7);
-        expect(body.summary.plays).toBe(2);
-        expect(body.summary.completes).toBe(1);
-        expect(body.summary.shares).toBe(1);
-        expect(body.summary.topSources).toEqual([
+        expect(body.period.kind).toBe('7d');
+        expect(body.period.granularity).toBe('day');
+        expect(body.summary).toEqual({ plays: 2, completes: 1, shares: 1, downloads: 0 });
+        expect(body.sources).toEqual([
             { source: '', count: 1 },
             { source: 'instagram', count: 1 },
         ]);
-        expect(body.summary.topTracks).toEqual([
-            { trackId: night, title: 'Ночь', plays: 1 },
-            { trackId: dawn, title: 'Рассвет', plays: 1 },
-        ]);
-        expect(body.tracks[night]).toEqual({
-            plays7d: 1,
-            playsAll: 2,
-            completes7d: 1,
-            completesAll: 1,
+        expect(body.tracks.map((row) => row.trackId)).toEqual([night, dawn]);
+        expect(body.tracks[0]).toMatchObject({
+            title: 'Ночь',
+            credits: 'Север',
+            albumTitle: null,
+            published: true,
+            plays: 1,
+            completes: 1,
+            downloads: 0,
+            shares: 0,
         });
-        expect(body.tracks[dawn]).toMatchObject({ plays7d: 1, playsAll: 1, completes7d: 0 });
-        expect(body.albums[albumId]).toEqual({
-            plays7d: 1,
-            playsAll: 2,
-            completes7d: 1,
-            completesAll: 1,
+        expect(body.tracks[1]).toMatchObject({
+            title: 'Рассвет',
+            plays: 1,
+            completes: 0,
+            downloads: 0,
+            shares: 0,
         });
-        expect(body.playlists[playlistId]).toMatchObject({ plays7d: 1, playsAll: 1 });
+        expect(body.timeline).toHaveLength(7);
+        expect(body.timeline.reduce((sum, bucket) => sum + bucket.plays, 0)).toBe(2);
         expect(JSON.stringify(body)).not.toContain(session);
+        expect(JSON.stringify(body)).not.toContain(albumId);
         expect(body).not.toHaveProperty('userId');
+        expect(body).not.toHaveProperty('albums');
+        expect(body).not.toHaveProperty('playlists');
+
+        const all = await request(app)
+            .get('/api/music/admin/stats')
+            .query({ period: 'all' })
+            .set(authHeader(admin));
+        const allBody = MusicStatsResponseSchema.parse(all.body);
+        expect(allBody.period.kind).toBe('all');
+        expect(allBody.period.from).toBeNull();
+        expect(allBody.summary.plays).toBe(3);
+        expect(allBody.tracks.find((row) => row.trackId === night)?.plays).toBe(2);
 
         await MusicEvent.init();
         const keys = (await MusicEvent.collection.indexes()).map((index) => JSON.stringify(index.key));

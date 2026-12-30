@@ -1,5 +1,9 @@
 /**
  * @file Маршруты приложения. Ленивые страницы при битом чанке обновляются один раз.
+ * /admin — плитки разделов. Список людей на /admin/users.
+ * /admin/messages — письма с главной, только super_admin.
+ * Сводка броней живёт отдельно от журнала аренды.
+ * Статистика музыки — /admin/stats, графики не входят в первый чанк /music и /app.
  */
 import React, { useEffect, useState, Suspense } from 'react';
 import { lazyWithRetry } from '@/boot/lazyWithRetry.ts';
@@ -32,6 +36,10 @@ const TimeTablePage = lazyWithRetry(() =>
     import('@/pages/TimeTablePage/TimeTablePage.tsx').then((m) => ({ default: m.TimeTablePage })),
 );
 
+const AdminHomePage = lazyWithRetry(() =>
+    import('@/pages/AdminHomePage/AdminHomePage.tsx').then((m) => ({ default: m.AdminHomePage })),
+);
+
 const AdminPage = lazyWithRetry(() =>
     import('@/pages/AdminPage/AdminPage.tsx').then((m) => ({ default: m.AdminPage })),
 );
@@ -46,6 +54,26 @@ const MusicCollectionPage = lazyWithRetry(() =>
 
 const AdminMusicPage = lazyWithRetry(() =>
     import('@/pages/AdminMusicPage/AdminMusicPage.tsx').then((m) => ({ default: m.AdminMusicPage })),
+);
+
+const AdminStatsPage = lazyWithRetry(() =>
+    import('@/pages/AdminStatsPage/AdminStatsPage.tsx').then((m) => ({ default: m.AdminStatsPage })),
+);
+
+const AdminRentPage = lazyWithRetry(() =>
+    import('@/pages/AdminRentPage/AdminRentPage.tsx').then((m) => ({ default: m.AdminRentPage })),
+);
+
+const AdminBookingsPage = lazyWithRetry(() =>
+    import('@/pages/AdminBookingsPage/AdminBookingsPage.tsx').then((m) => ({ default: m.AdminBookingsPage })),
+);
+
+const AdminMessagesPage = lazyWithRetry(() =>
+    import('@/pages/AdminMessagesPage/AdminMessagesPage.tsx').then((m) => ({ default: m.AdminMessagesPage })),
+);
+
+const RentPage = lazyWithRetry(() =>
+    import('@/pages/RentPage/RentPage.tsx').then((m) => ({ default: m.RentPage })),
 );
 
 const IndexPage: React.FC = () => {
@@ -71,6 +99,7 @@ const IndexPage: React.FC = () => {
         isInviteModalOpen,
         setIsInviteModalOpen,
         inviteLoading,
+        inviteChecking,
         webFirstName,
         setWebFirstName,
         webLastName,
@@ -130,7 +159,13 @@ const IndexPage: React.FC = () => {
 
             {/* Модальное окно для инвайт-ссылки */}
             <ModalPopup isOpen={isInviteModalOpen} onClose={() => setIsInviteModalOpen(false)} title="Тюленева 25">
-                <div className={ui.stack}>
+                <form
+                    className={ui.stack}
+                    onSubmit={(event) => {
+                        event.preventDefault();
+                        void handleInviteRequestAccess();
+                    }}
+                >
                     <p className={ui.lead}>
                         {showWebInviteForm
                             ? 'Вы были приглашены. Заполните форму, чтобы запросить доступ к бронированию репетиций.'
@@ -167,15 +202,14 @@ const IndexPage: React.FC = () => {
                     )}
                     <div className={ui.actions}>
                         <button
-                            type="button"
+                            type="submit"
                             className={ui.primary}
-                            onClick={handleInviteRequestAccess}
                             disabled={inviteLoading}
                         >
                             {inviteLoading ? 'Отправка...' : 'Запросить доступ'}
                         </button>
                     </div>
-                </div>
+                </form>
             </ModalPopup>
 
             <ModalPopup
@@ -228,11 +262,15 @@ const IndexPage: React.FC = () => {
                 </div>
             </ModalPopup>
 
-            <LandingScreen />
+            <LandingScreen inviteChecking={inviteChecking} />
         </>
     );
 };
 
+/**
+ * Корневой маршрутизатор студии.
+ * @returns Дерево маршрутов
+ */
 const App: React.FC = () => {
     const { launchParams: lp } = useSafeLaunchParams();
 
@@ -261,12 +299,24 @@ const App: React.FC = () => {
                             <Routes>
                                 <Route path="/" element={<IndexPage />} />
                                 <Route path="/app" element={<TimeTablePage />} />
-                                <Route path="/music" element={<MusicPage />} />
+                                <Route path="/app/rent" element={<RentPage />} />
+                                <Route element={<MusicPage />}>
+                                    <Route path="/music" />
+                                    <Route path="/music/track/:trackId" />
+                                    <Route path="/music/:trackId" />
+                                </Route>
                                 <Route path="/music/album/:id" element={<MusicCollectionPage />} />
                                 <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
-                                <Route path="/music/:trackId" element={<MusicPage />} />
                                 <Route
                                     path="/admin"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminHomePage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/users"
                                     element={
                                         <AdminRoute>
                                             <AdminPage />
@@ -278,6 +328,38 @@ const App: React.FC = () => {
                                     element={
                                         <AdminRoute>
                                             <AdminMusicPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/stats"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminStatsPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/rent"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminRentPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/bookings"
+                                    element={
+                                        <AdminRoute>
+                                            <AdminBookingsPage />
+                                        </AdminRoute>
+                                    }
+                                />
+                                <Route
+                                    path="/admin/messages"
+                                    element={
+                                        <AdminRoute superAdminOnly>
+                                            <AdminMessagesPage />
                                         </AdminRoute>
                                     }
                                 />

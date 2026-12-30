@@ -1,30 +1,47 @@
 /**
  * @file Публичный каталог, анонимные события прослушивания и публикация.
- * Пишет каталог только super_admin. События принимает любой гость.
+ * Пишет каталог admin и super_admin. События принимает любой гость.
+ * Скачивание собирает ID3 при отдаче. Опубликованный файл пишет событие download, не play.
  */
 import express, { type Request, type RequestHandler, type Response } from 'express';
 import mongoose from 'mongoose';
 import MusicTrack, { type MusicTrackDocument } from '../models/MusicTrack';
 import { createPresetRateLimiter } from '../auth/rateLimit';
-import { isSuperAdmin } from '../auth/roleHelpers';
-import { requireSuperAdmin } from '../auth/requireSuperAdmin';
+import { isAdminLike } from '../auth/roleHelpers';
+import { requireAdmin } from '../auth/requireAdmin';
 import { getMusicStats, parsePlainMusicEvent, postMusicEvent } from './musicEvents';
 import type { ObjectStorage } from '../storage/objectStorage';
-import { audioObjectKey, coverObjectKey } from '../storage/objectKey';
+import { audioObjectKey, coverObjectKey, versionedAudioObjectKey } from '../storage/objectKey';
 import { detachTrack, placeTrackInAlbum, requireAlbum } from './collectionMembership';
 import { registerCollectionRoutes } from './collectionRoutes';
 import { AUDIO_MAX_BYTES } from './musicLimits';
 import { sendShareJpeg } from '../seo/shareImage';
 import { bumpMediaVersion, storedMediaVersion } from './mediaVersion';
+import {
+    acceptUploadedCover,
+    parseCoverPageWidth,
+    sendCoverDisplay,
+    sendCoverThumb,
+} from './coverImage';
 import { isVersionedMediaRequest, parseRangeHeader, sendStoredObject } from './musicMedia';
+import {
+    nextTrackCoverKey,
+    referencedMediaKeys,
+    releaseStagedObjects,
+    rollbackUncommittedMedia,
+    stageReplacement,
+    type StagedObject,
+} from './replaceMedia';
 import {
     loadAlbumIndex,
     publicAlbumId,
     toManageTrack,
     toPublicTrack,
 } from './musicPresenter';
-import { isMp3, parseMusicText, readCover } from './musicValidation';
+import { sendTrackDownload } from './musicDownload';
+import { isMp3, parseMusicText } from './musicValidation';
 import { parseMultipart } from './parseMultipart';
+import { backfillMusicSlugs, ensureTrackSlug, findTrackByRef } from './musicSlugs';
 
 export { parseRangeHeader };
 
@@ -33,7 +50,7 @@ interface MusicRouterOptions {
     authenticateToken: RequestHandler;
     /** Пользователь есть в базе. */
     verifyUserExists: RequestHandler;
-    /** JWT по желанию: черновик видит только super_admin. */
+    /** JWT по желанию: черновик видит admin и super_admin. */
     optionalAuthenticate: RequestHandler;
     /** null, пока бакет не настроен. */
     objectStorage: ObjectStorage | null;
@@ -52,7 +69,7 @@ const routeParam = (value: string | string[] | undefined): string => {
 };
 
 /**
- * Черновик скрыт от всех, кроме super_admin. Чужим — 404, не 403.
+ * Черновик скрыт от всех, кроме admin и super_admin. Чужим — 404, не 403.
  * @param track Документ или null
  * @param role Роль зрителя
  * @returns Документ, который можно показать
@@ -64,7 +81,7 @@ const visibleTrack = (
     if (!track) {
         return null;
     }
-    if (track.status !== 'published' && !isSuperAdmin(role)) {
+    if (track.status !== 'published' && !isAdminLike(role)) {
         return null;
     }
     return track;
@@ -82,7 +99,7 @@ export const createMusicRouter = ({
     objectStorage,
 }: MusicRouterOptions) => {
     const router = express.Router();
-    const superAdmin = [authenticateToken, verifyUserExists, requireSuperAdmin];
+    const admin = [authenticateToken, verifyUserExists, requireAdmin];
     /**
      * Частота по IP в памяти процесса. Адрес в music_events не пишется.
      * Новый роутер — новый счётчик, чтобы тесты не делили лимит.
@@ -105,10 +122,10 @@ export const createMusicRouter = ({
 
     /**
      * @route GET /api/music/admin/stats
-     * @description Сводка за 7 дней и счётчики записей, альбомов и плейлистов.
-     * @access super_admin
+     * @description Сводка за период: 7d, 30d, месяц Москвы или всё время.
+     * @access admin / super_admin
      */
-    router.get('/admin/stats', ...superAdmin, getMusicStats);
+    router.get('/admin/stats', ...admin, getMusicStats);
 
     /**
      * Хранилище не настроено.
@@ -130,6 +147,7 @@ export const createMusicRouter = ({
      * @description Опубликованные записи. Черновиков нет.
      */
     router.get('/tracks', async (_req, res) => {
+        await backfillMusicSlugs();
         const tracks = await MusicTrack.find({ status: 'published' })
             .sort({ publishedAt: -1, createdAt: -1 });
         const albums = await loadAlbumIndex();
@@ -141,9 +159,9 @@ export const createMusicRouter = ({
     /**
      * @route GET /api/music/admin/tracks
      * @description Все записи, включая черновики.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.get('/admin/tracks', ...superAdmin, async (_req, res) => {
+    router.get('/admin/tracks', ...admin, async (_req, res) => {
         const tracks = await MusicTrack.find().sort({ updatedAt: -1 });
         const albums = await loadAlbumIndex();
         res.json({
@@ -154,9 +172,9 @@ export const createMusicRouter = ({
     /**
      * @route POST /api/music/tracks
      * @description Черновик: MP3, название, авторы, необязательные описание и обложка.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/tracks', ...superAdmin, async (req, res) => {
+    router.post('/tracks', ...admin, async (req, res) => {
         if (rejectIfNoStorage(res) || !objectStorage) {
             return;
         }
@@ -194,16 +212,12 @@ export const createMusicRouter = ({
             body: Buffer;
         } | null = null;
         if (parsed.files.cover) {
-            const checked = readCover(parsed.files.cover.buffer);
+            const checked = await acceptUploadedCover(parsed.files.cover.buffer);
             if (!checked.ok) {
                 res.status(400).json({ message: checked.message });
                 return;
             }
-            cover = {
-                extension: checked.kind.extension,
-                contentType: checked.kind.contentType,
-                body: parsed.files.cover.buffer,
-            };
+            cover = checked.cover;
         }
 
         const id = new mongoose.Types.ObjectId();
@@ -257,15 +271,13 @@ export const createMusicRouter = ({
 
     /**
      * @route GET /api/music/tracks/:id
-     * @description Опубликованная запись или черновик для super_admin.
+     * @description Опубликованная запись или черновик для admin и super_admin.
+     * Параметр — ObjectId или публичный slug.
      */
     router.get('/tracks/:id', optionalAuthenticate, async (req, res) => {
-        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
-            res.status(404).json({ message: 'Запись не найдена.' });
-            return;
-        }
+        await backfillMusicSlugs();
         const track = visibleTrack(
-            await MusicTrack.findById(routeParam(req.params.id)),
+            await findTrackByRef(routeParam(req.params.id)),
             req.dbUser?.role,
         );
         if (!track) {
@@ -274,7 +286,7 @@ export const createMusicRouter = ({
         }
         const albums = await loadAlbumIndex();
         const album = albums.get(String(track._id)) ?? null;
-        const body = track.status === 'published' || !isSuperAdmin(req.dbUser?.role)
+        const body = track.status === 'published' || !isAdminLike(req.dbUser?.role)
             ? toPublicTrack(track, publicAlbumId(albums, String(track._id)))
             : toManageTrack(track, album);
         res.json({ track: body });
@@ -283,9 +295,11 @@ export const createMusicRouter = ({
     /**
      * @route PATCH /api/music/tracks/:id
      * @description Правка текста и, по желанию, замена MP3 или обложки.
-     * @access super_admin
+     * Новые байты пишутся в новый ключ. Предыдущий объект удаляется только после save,
+     * чтобы прежний `?v=` не начал отдавать чужие байты, если база не сохранилась.
+     * @access admin / super_admin
      */
-    router.patch('/tracks/:id', ...superAdmin, async (req, res) => {
+    router.patch('/tracks/:id', ...admin, async (req, res) => {
         if (rejectIfNoStorage(res) || !objectStorage) {
             return;
         }
@@ -331,40 +345,69 @@ export const createMusicRouter = ({
                 return;
             }
         }
-        let nextCover: { key: string; contentType: string; body: Buffer } | null = null;
+        let nextCover: {
+            extension: 'jpg' | 'png' | 'webp';
+            contentType: string;
+            body: Buffer;
+        } | null = null;
         if (parsed.files.cover) {
-            const checked = readCover(parsed.files.cover.buffer);
+            const checked = await acceptUploadedCover(parsed.files.cover.buffer);
             if (!checked.ok) {
                 res.status(400).json({ message: checked.message });
                 return;
             }
-            nextCover = {
-                key: coverObjectKey(String(track._id), checked.kind.extension),
-                contentType: checked.kind.contentType,
-                body: parsed.files.cover.buffer,
-            };
+            nextCover = checked.cover;
         }
-        const previousCover = track.coverKey;
+        const staged: StagedObject[] = [];
+        const trackId = String(track._id);
         try {
             if (parsed.files.audio) {
-                await objectStorage.put(track.audioKey, parsed.files.audio.buffer, 'audio/mpeg');
+                const nextVersion = bumpMediaVersion(track.audioVersion);
+                const nextKey = versionedAudioObjectKey(trackId, nextVersion);
+                await stageReplacement(
+                    objectStorage,
+                    staged,
+                    nextKey,
+                    track.audioKey,
+                    parsed.files.audio.buffer,
+                    'audio/mpeg',
+                );
+                track.audioKey = nextKey;
                 track.audioBytes = parsed.files.audio.buffer.length;
-                track.audioVersion = bumpMediaVersion(track.audioVersion);
+                track.audioVersion = nextVersion;
             }
             if (nextCover) {
-                await objectStorage.put(nextCover.key, nextCover.body, nextCover.contentType);
-                if (previousCover && previousCover !== nextCover.key) {
-                    await objectStorage.delete(previousCover);
-                }
-                track.coverKey = nextCover.key;
+                const nextVersion = bumpMediaVersion(track.coverVersion);
+                const nextKey = nextTrackCoverKey(
+                    trackId,
+                    nextVersion,
+                    nextCover.extension,
+                    track.coverKey,
+                );
+                await stageReplacement(
+                    objectStorage,
+                    staged,
+                    nextKey,
+                    track.coverKey ?? null,
+                    nextCover.body,
+                    nextCover.contentType,
+                );
+                track.coverKey = nextKey;
                 track.coverContentType = nextCover.contentType;
-                track.coverVersion = bumpMediaVersion(track.coverVersion);
+                track.coverVersion = nextVersion;
             }
             track.title = text.value.title;
             track.credits = text.value.credits;
             track.description = text.value.description;
             track.updatedBy = req.dbUser!._id;
             await track.save();
+            if (staged.length > 0) {
+                await releaseStagedObjects(
+                    objectStorage,
+                    staged,
+                    referencedMediaKeys(track.audioKey, track.coverKey),
+                );
+            }
             if (albumField !== null) {
                 const placed = await placeTrackInAlbum(track._id, albumField || null);
                 if (!placed.ok) {
@@ -376,16 +419,22 @@ export const createMusicRouter = ({
             res.json({ track: toManageTrack(track, albums.get(String(track._id)) ?? null) });
         } catch (err) {
             console.error('Music update failed:', err);
-            res.status(500).json({ message: 'Не удалось обновить запись.' });
+            await rollbackUncommittedMedia(objectStorage, staged, async () => {
+                const fresh = await MusicTrack.findById(track._id);
+                return referencedMediaKeys(fresh?.audioKey, fresh?.coverKey);
+            });
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось обновить запись.' });
+            }
         }
     });
 
     /**
      * @route POST /api/music/tracks/:id/publish
      * @description Явная публикация черновика.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/tracks/:id/publish', ...superAdmin, async (req, res) => {
+    router.post('/tracks/:id/publish', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Запись не найдена.' });
             return;
@@ -401,6 +450,7 @@ export const createMusicRouter = ({
         }
         track.updatedBy = req.dbUser!._id;
         await track.save();
+        await ensureTrackSlug(track);
         const albums = await loadAlbumIndex();
         res.json({ track: toManageTrack(track, albums.get(String(track._id)) ?? null) });
     });
@@ -408,9 +458,9 @@ export const createMusicRouter = ({
     /**
      * @route POST /api/music/tracks/:id/unpublish
      * @description Снова черновик. Ссылка для гостей перестаёт открываться.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.post('/tracks/:id/unpublish', ...superAdmin, async (req, res) => {
+    router.post('/tracks/:id/unpublish', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Запись не найдена.' });
             return;
@@ -431,9 +481,9 @@ export const createMusicRouter = ({
     /**
      * @route DELETE /api/music/tracks/:id
      * @description Удаляет метаданные и объекты.
-     * @access super_admin
+     * @access admin / super_admin
      */
-    router.delete('/tracks/:id', ...superAdmin, async (req, res) => {
+    router.delete('/tracks/:id', ...admin, async (req, res) => {
         if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
             res.status(404).json({ message: 'Запись не найдена.' });
             return;
@@ -457,6 +507,22 @@ export const createMusicRouter = ({
         await track.deleteOne();
         res.json({ deleted: true });
     });
+
+    /**
+     * Имя обложки в Content-Disposition.
+     * @description Раньше у записи сюда попадало имя MP3. Тип берётся из сохранённого MIME.
+     * @param contentType MIME обложки
+     * @returns Имя для inline
+     */
+    const coverDownloadName = (contentType: string): string => {
+        if (contentType === 'image/png') {
+            return 'cover.png';
+        }
+        if (contentType === 'image/webp') {
+            return 'cover.webp';
+        }
+        return 'cover.jpg';
+    };
 
     /**
      * Отдаёт аудио или обложку, если зрителю можно знать о записи.
@@ -495,6 +561,7 @@ export const createMusicRouter = ({
                 key,
                 contentType,
                 track.status === 'published',
+                kind === 'cover' ? coverDownloadName(contentType) : 'audio.mp3',
             );
         } catch (err) {
             console.error('Music media failed:', err);
@@ -506,15 +573,115 @@ export const createMusicRouter = ({
 
     /**
      * @route GET /api/music/tracks/:id/audio
-     * @description MP3 с поддержкой Range. Черновик — только super_admin.
+     * @description MP3 с поддержкой Range. Черновик — admin и super_admin.
      */
     router.get('/tracks/:id/audio', optionalAuthenticate, sendMedia('audio'));
 
     /**
+     * @route GET /api/music/tracks/:id/download
+     * @description MP3 вложением с ID3v2 по текущим полям. Черновик — admin и super_admin.
+     * Поток `/audio` не меняется. Успешная отдача опубликованной записи пишет download.
+     * Ответ не кэшируется.
+     */
+    router.get('/tracks/:id/download', optionalAuthenticate, async (req, res) => {
+        await sendTrackDownload(req, res, objectStorage, routeParam(req.params.id));
+    });
+
+    /**
      * @route GET /api/music/tracks/:id/cover
-     * @description Обложка. Черновик — только super_admin.
+     * @description Обложка. Черновик — admin и super_admin.
      */
     router.get('/tracks/:id/cover', optionalAuthenticate, sendMedia('cover'));
+
+    /**
+     * @route GET /api/music/tracks/:id/thumb
+     * @description Квадрат для списка. Собирается из сохранённой обложки, в том числе старой полной.
+     * Черновик — admin и super_admin. `?v=` кэшируется так же, как у обложки.
+     */
+    router.get('/tracks/:id/thumb', optionalAuthenticate, async (req, res) => {
+        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
+            res.status(404).json({ message: 'Запись не найдена.' });
+            return;
+        }
+        const track = visibleTrack(
+            await MusicTrack.findById(routeParam(req.params.id)),
+            req.dbUser?.role,
+        );
+        if (!track?.coverKey) {
+            res.status(404).json({ message: 'Файл не найден.' });
+            return;
+        }
+        if (!objectStorage) {
+            rejectIfNoStorage(res);
+            return;
+        }
+        try {
+            const sent = await sendCoverThumb(
+                req,
+                res,
+                objectStorage,
+                track.coverKey,
+                storedMediaVersion(track.coverVersion),
+                track.status === 'published',
+            );
+            if (!sent && !res.headersSent) {
+                res.status(404).json({ message: 'Файл не найден.' });
+            }
+        } catch (err) {
+            console.error('Music cover thumb failed:', err);
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось собрать превью.' });
+            }
+        }
+    });
+
+    /**
+     * @route GET /api/music/tracks/:id/display
+     * @description WebP для плеера, когда у записи свой кадр. `w` — 960 или 1200, без `w` — 960.
+     * Черновик — admin и super_admin.
+     */
+    router.get('/tracks/:id/display', optionalAuthenticate, async (req, res) => {
+        const width = parseCoverPageWidth(req.query.w);
+        if (!width) {
+            res.status(400).json({ message: 'Неизвестная ширина кадра.' });
+            return;
+        }
+        if (!mongoose.Types.ObjectId.isValid(routeParam(req.params.id))) {
+            res.status(404).json({ message: 'Запись не найдена.' });
+            return;
+        }
+        const track = visibleTrack(
+            await MusicTrack.findById(routeParam(req.params.id)),
+            req.dbUser?.role,
+        );
+        if (!track?.coverKey) {
+            res.status(404).json({ message: 'Файл не найден.' });
+            return;
+        }
+        if (!objectStorage) {
+            rejectIfNoStorage(res);
+            return;
+        }
+        try {
+            const sent = await sendCoverDisplay(
+                req,
+                res,
+                objectStorage,
+                track.coverKey,
+                storedMediaVersion(track.coverVersion),
+                width,
+                track.status === 'published',
+            );
+            if (!sent && !res.headersSent) {
+                res.status(404).json({ message: 'Файл не найден.' });
+            }
+        } catch (err) {
+            console.error('Music cover display failed:', err);
+            if (!res.headersSent) {
+                res.status(500).json({ message: 'Не удалось собрать кадр.' });
+            }
+        }
+    });
 
     /**
      * @route GET /api/music/tracks/:id/og.jpg
@@ -555,7 +722,7 @@ export const createMusicRouter = ({
     });
 
     registerCollectionRoutes(router, {
-        superAdmin,
+        admin,
         optionalAuthenticate,
         objectStorage,
         rejectIfNoStorage,

@@ -20,6 +20,7 @@ import { requireDbUser } from './requireDbUser';
 import {
     findValidInvite,
     consumeInvite,
+    isInviteUsedBy,
     revokeInvite,
     listInviteHistory,
 } from './inviteService';
@@ -35,6 +36,7 @@ import {
 } from './emailProvider';
 import { safeNotify } from '../notifications/telegramNotify';
 import { createPresetRateLimiter } from './rateLimit';
+import { caughtMessage } from '../caughtError';
 
 /**
  * Статус HTTP для ошибок email-провайдера.
@@ -95,7 +97,7 @@ const createAuthRouter = ({
     const emailForgotLimit = createPresetRateLimiter('emailForgot');
     const emailResetLimit = createPresetRateLimiter('emailReset');
 
-    const noCache = (res) => {
+    const noCache = (res: express.Response) => {
         res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
         res.set('Pragma', 'no-cache');
     };
@@ -168,7 +170,7 @@ const createAuthRouter = ({
             res.status(200).json(buildAuthResponse(user, token, 'telegram'));
         } catch (err) {
             console.error('Telegram login error:', err);
-            res.status(401).json({ valid: false, message: err.message || 'Auth error' });
+            res.status(401).json({ valid: false, message: caughtMessage(err) || 'Auth error' });
         }
     });
 
@@ -201,9 +203,9 @@ const createAuthRouter = ({
 
     router.post('/invite/use', inviteUseLimit, async (req, res) => {
         noCache(res);
-        const { code, provider = 'telegram', telegram, web } = req.body;
+        const { code, provider = 'telegram', telegram, web } = req.body || {};
 
-        if (!code) {
+        if (typeof code !== 'string' || !code.trim()) {
             return res.status(400).json({ valid: false, message: 'Missing invite code' });
         }
 
@@ -221,7 +223,8 @@ const createAuthRouter = ({
             }
 
             let user;
-            let isNewUser = false;
+            let createdNewUser = false;
+            let shouldPromoteGuest = false;
 
             if (provider === 'telegram') {
                 if (!telegram?.user) {
@@ -235,15 +238,13 @@ const createAuthRouter = ({
                     user = await upsertTelegramUser(tg.user, {
                         role: inviteCode.initialRole || 'guest',
                     });
-                    isNewUser = true;
+                    createdNewUser = true;
                 } else if (
                     inviteCode.initialRole === 'user'
                     && user.role === 'guest'
                 ) {
-                    // Общая ссылка должна сразу давать бронирование, даже если человек уже гость.
-                    user.role = 'user';
-                    await user.save();
-                    isNewUser = true;
+                    // Повышаем роль только после успешного списания инвайта, чтобы не ломать аккаунт при гонке.
+                    shouldPromoteGuest = true;
                 }
             } else if (provider === 'web') {
                 // Всегда новый UUID-identity: заявленный email не даёт вход в чужой аккаунт.
@@ -251,7 +252,7 @@ const createAuthRouter = ({
                 user = await createWebUser(profile, {
                     role: inviteCode.initialRole || 'guest',
                 });
-                isNewUser = true;
+                createdNewUser = true;
             } else {
                 return res.status(400).json({
                     valid: false,
@@ -261,26 +262,33 @@ const createAuthRouter = ({
 
             const consumed = await consumeInvite(code, user._id);
             if (!consumed) {
-                if (isNewUser) {
+                // Двойная отправка: параллельный запрос мог списать код на этого же пользователя.
+                if (createdNewUser && !(await isInviteUsedBy(code, user._id))) {
                     await User.deleteOne({ _id: user._id });
                 }
                 return res.status(400).json({ valid: false, message: 'Invalid or expired invite code.' });
             }
 
+            if (shouldPromoteGuest) {
+                user.role = 'user';
+                await user.save();
+            }
+
             const token = signAuthToken(user, jwtSecret);
             res.status(201).json(buildAuthResponse(user, token, provider));
 
-            if (isNewUser) {
+            if (createdNewUser || shouldPromoteGuest) {
                 broadcastUpdate('users_update', { reason: 'invite_use' });
                 const inviteNotifyMessage = `@${user.username || user.first_name} запрашивает доступ (инвайт).`;
                 safeNotify(notifyAdmins(inviteNotifyMessage));
             }
         } catch (err) {
             console.error('Invite use error:', err);
-            const status = err.message?.includes('required') ? 400 : 500;
+            const message = caughtMessage(err);
+            const status = message?.includes('required') ? 400 : 500;
             res.status(status).json({
                 valid: false,
-                message: err.message || 'Failed to use invite code.',
+                message: message || 'Failed to use invite code.',
             });
         }
     });
@@ -370,7 +378,7 @@ const createAuthRouter = ({
         }
 
         const { code } = req.body || {};
-        if (!code) {
+        if (typeof code !== 'string' || !code.trim()) {
             return res.status(400).json({ message: 'Missing invite code' });
         }
 

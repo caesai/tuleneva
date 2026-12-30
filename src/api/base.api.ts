@@ -35,6 +35,11 @@ export const BOOK_URL = DEV_URL + '/book';
 export const CANCEL_URL = DEV_URL + '/cancel';
 
 /**
+ * URL закрытия и открытия календарного дня (admin / super_admin).
+ */
+export const CLOSED_DAYS_URL = DEV_URL + '/closed-days';
+
+/**
  * URL для авторизации пользователя.
  */
 export const USER_AUTH_URL = DEV_URL + '/users/auth';

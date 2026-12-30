@@ -347,8 +347,8 @@ sudo mkdir -p /var/lib/tuleneva/media /var/backups/tuleneva-media
 ## 9. Восстановление пользователей после потери диска
 
 1. Попросите у хостера снимок диска или `/var/lib/mongodb` / готовый `mongodump`. Для локальных файлов музыки — архив из §8 или сам каталог `OBJECT_STORAGE_LOCAL_DIR`. Для S3 — версию бакета или копию sync.
-2. Если дамп есть **до** того, как люди заново зарегистрировались: `mongorestore` коллекций `users` и `rehearsals` со старыми `_id` — слоты снова привязаны к людям. Вместе с ними восстанавливайте `musictracks`, `musiccollections` и `music_events` (модели `MusicTrack`, `MusicCollection`, `MusicEvent`). Полный `mongorestore` дампа это уже включает.
-3. Если люди уже созданы заново, а дамп пришёл позже: не вставляйте старых users поверх (конфликт `telegram_id`). Сопоставьте по `telegram_id` и перепишите `rehearsals.hours[].userId` со старого `_id` на новый. Записи и подборки ссылаются на `createdBy` / `updatedBy` и, в событиях, на `userId`: после смены `_id` эти поля указывают на старых людей, каталог при этом читается.
+2. Если дамп есть **до** того, как люди заново зарегистрировались: `mongorestore` коллекций `users` и `rehearsals` со старыми `_id` — слоты снова привязаны к людям. Вместе с ними восстанавливайте `musictracks`, `musiccollections` и `music_events` (`MusicTrack`, `MusicCollection`, `MusicEvent`), `closeddays` (`ClosedDay`), `invitecodes` (`InviteCode`), `rolechangelogs` (`RoleChangeLog`) и аренду: `rentgoals`, `rentincomes`, `rentcharges`, `rentcontributors`, `renttargets`, `rentrates`, `rentskippedmonths` (`RentGoal`, `RentIncome`, `RentCharge`, `RentContributor`, `RentTarget`, `RentRate`, `RentSkippedMonth`). У `MusicEvent` имя коллекции задано явно (`music_events`); у остальных моделей имя — нижний регистр и множественное число. Полный `mongorestore` дампа это уже включает.
+3. Если люди уже созданы заново, а дамп пришёл позже: не вставляйте старых users поверх (конфликт `telegram_id`). Сопоставьте по `telegram_id` и перепишите `rehearsals.hours[].userId` со старого `_id` на новый. Записи и подборки ссылаются на `createdBy` / `updatedBy` и, в событиях, на `userId`: после смены `_id` эти поля указывают на старых людей, каталог при этом читается. Закрытые дни, инвайты, журнал ролей и аренда из пункта 2 тоже хранят id людей (`closedBy`, `createdBy`, `usedBy`, `actorId`, `targetId`, `userId`, `addedBy`, `setBy`, `recordedBy`, `waivedBy`): после смены `_id` они указывают на старых пользователей.
 4. Медиа поднимите в тот же драйвер и те же ключи, что в документах. Без файлов каталог откроется, а MP3 и обложки ответят 404. Локальный каталог распакуйте в `OBJECT_STORAGE_LOCAL_DIR`. Для S3 верните объекты в тот же бакет.
 5. Почты в старой базе не было — после восстановления каждый привязывает почту в мини-приложении («Вход в браузере») или админ задаёт почту и временный пароль в `/admin`.
 
@@ -381,7 +381,7 @@ curl -I --max-time 10 https://api.telegram.org; echo "exit:$?"
    # TELEGRAM_WEBHOOK_URL=https://tuleneva-tg.workers.dev/<PREFIX>/hook
    # (в коде Worker: PREFIX, ORIGIN_WEBHOOK, WEBHOOK_SECRET — см. cloudflare-telegram-proxy.js)
    ```
-5. `sudo systemctl restart tuleneva-api`. В логе: `Telegram webhook set: https://tuleneva25.ru/api/telegram/webhook`.
+5. `sudo systemctl restart tuleneva-api`. В логе: `Telegram webhook set: https://tuleneva-tg.workers.dev/<PREFIX>/hook`. При `TELEGRAM_API_ROOT` на Worker процесс сам ставит этот адрес: завершающий слэш корня снимается и дописывается `/hook`. Явный `TELEGRAM_WEBHOOK_URL` подставляет свой URL вместо вычисленного.
 6. Добавьте бота в чат студии, напишите `/chatid` (нужен admin в БД), пропишите `STUDIO_CHAT_ID=...`, снова restart.
 7. Проверьте `/today` в чате. Бронь в мини-приложении приходит админам в личку и не появляется в чате студии.
 

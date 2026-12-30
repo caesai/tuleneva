@@ -1,4 +1,7 @@
 User-agent: *
+Disallow: /admin
+Disallow: /app
+Disallow: /api/
 Allow: /
 
-Sitemap: https://tuleneva25.ru/sitemap.xml
+Sitemap: https://tuleneva25.ru/music/sitemap.xml

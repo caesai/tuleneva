@@ -1,52 +1,39 @@
 /**
  * @file Список пользователей студии. Пока список пуст и запрос идёт, вместо спиннера — скелет строк.
+ * Разделы студии открываются с главной админки, не отсюда.
+ * На весь список открыто не больше одного меню, одного журнала и одной формы почты:
+ * страница хранит только id строки, а загрузку панели держит сама строка.
  */
 import React, { useCallback, useEffect, useState } from 'react';
 import {
     APIGetUsers,
     APIUpdateUserRole,
     APIDeleteUser,
-    APIGenerateInvite,
-    APIRevokeInvite,
-    APIGetInviteHistory,
-    APIGetUserRoleLog,
-    APISetUserEmailLogin,
 } from '@/api/user.api.ts';
 import type { IUser, TRole } from '@/types/user.types.ts';
-import type { TAuthProvider } from '@/types/auth.types.ts';
 import { UsersSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import css from './AdminPage.module.css';
 import { useAuth } from '@/hooks/useAuth.ts';
-import { Link } from 'react-router-dom';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import ui from '@/theme/ui.module.css';
 import {
     canAssignRole,
     canDeleteUser,
     isAdminLike,
-    isSuperAdmin,
 } from '@/utils/rolePermissions.ts';
-import { ROLE_LABELS, UserCard, type IRoleLogEntry } from './UserCard.tsx';
+import { ROLE_LABELS, UserCard } from './UserCard.tsx';
+import { InvitesSection } from './InvitesSection.tsx';
 import { useWebSocket, type WebSocketMessage } from '@/hooks/useWebSocket.ts';
-import { retryOnceIfUnauthorized } from '@/api/retryUnauthorized.ts';
-
-/** Краткая запись инвайта из GET /api/auth/invite/history. */
-interface IInviteHistoryItem {
-    code: string;
-    multiUse: boolean;
-    useCount: number;
-    expiresAt: string;
-    usedAt: string | null;
-    revokedAt: string | null;
-    allowedProviders?: string[];
-}
+import { requestJson } from '@/api/requestJson.ts';
 
 /**
  * @description Страница администратора для управления пользователями: смена роли,
- * удаление, генерация инвайт-ссылок (Telegram Mini App / веб). Доступна только
- * пользователям с ролью admin или super_admin (проверка через {@link isAdminLike}).
+ * удаление, почта для входа. Инвайт-ссылки рисует {@link InvitesSection}.
+ * Доступна только пользователям с ролью admin или super_admin
+ * (проверка через {@link isAdminLike}).
+ * Журнал аренды и остальные разделы открываются с главной админки.
  *
  * Список грузится только после `authStatus === 'authenticated'`. Пока сессия
  * не готова, на экране лоадер, а не ошибка и не редирект. 401/403 на первом
@@ -56,31 +43,16 @@ interface IInviteHistoryItem {
  * "новый объект user на каждый рендер → re-fetch → re-render → ...".
  * @returns {JSX.Element} Разметка страницы или прелоадер/сообщение об ошибке.
  */
+/**
+ * Список пользователей студии.
+ * @returns Страница /admin/users
+ */
 export const AdminPage: React.FC = () => {
     const [users, setUsers] = useState<IUser[]>([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [isInviteModalOpen, setIsInviteModalOpen] = useState(false);
-    const [isInviteOptionsOpen, setIsInviteOptionsOpen] = useState(false);
-    const [inviteLink, setInviteLink] = useState<string | null>(null);
-    const [webInviteLink, setWebInviteLink] = useState<string | null>(null);
-    const [inviteAllowedProviders, setInviteAllowedProviders] = useState<TAuthProvider[]>([]);
-    const [inviteLoading, setInviteLoading] = useState(false);
-    const [copied, setCopied] = useState(false);
-    const [inviteInitialRole, setInviteInitialRole] = useState<'guest' | 'user'>('guest');
-    const [inviteAllowTelegram, setInviteAllowTelegram] = useState(true);
-    const [inviteAllowWeb, setInviteAllowWeb] = useState(true);
-    const [inviteMultiUse, setInviteMultiUse] = useState(false);
-    const [inviteCode, setInviteCode] = useState<string | null>(null);
-    const [inviteRevoked, setInviteRevoked] = useState(false);
-    const [revokeLoading, setRevokeLoading] = useState(false);
     const [emailLoginUserId, setEmailLoginUserId] = useState<string | null>(null);
-    const [emailLoginLoading, setEmailLoginLoading] = useState(false);
-    const [inviteLive, setInviteLive] = useState<IInviteHistoryItem[]>([]);
-    const [inviteHistory, setInviteHistory] = useState<IInviteHistoryItem[]>([]);
     const [roleLogUserId, setRoleLogUserId] = useState<string | null>(null);
-    const [roleLogEntries, setRoleLogEntries] = useState<IRoleLogEntry[]>([]);
-    const [roleLogLoading, setRoleLogLoading] = useState(false);
     const [query, setQuery] = useState('');
     const [roleFilter, setRoleFilter] = useState<'all' | TRole>('all');
     const [openMenuId, setOpenMenuId] = useState<string | null>(null);
@@ -100,12 +72,6 @@ export const AdminPage: React.FC = () => {
     const userRole = user?.role;
 
     /**
-     * @description Загружает список пользователей через {@link APIGetUsers}.
-     * Стабильная ссылка (useCallback с пустыми зависимостями), чтобы её можно
-     * было безопасно использовать в зависимостях `useEffect`.
-     * @returns {Promise<void>}
-     */
-    /**
      * @description Загружает список пользователей.
      * @param [options.silent] - Без полноэкранного лоадера (WebSocket-обновление).
      * @returns {Promise<void>}
@@ -115,11 +81,19 @@ export const AdminPage: React.FC = () => {
             setLoading(true);
         }
         try {
-            const response = await retryOnceIfUnauthorized(() => APIGetUsers());
-            if (response.ok) {
-                const data = await response.json();
-                setUsers(data);
+            const result = await requestJson<IUser[]>(
+                () => APIGetUsers(),
+                'Failed to fetch users',
+                { retryUnauthorized: true, ignoreErrorBody: true },
+            );
+            if (result.ok) {
+                setUsers(result.data);
                 setError(null);
+            } else if (result.cause !== undefined) {
+                if (!options.silent) {
+                    setError('An error occurred');
+                }
+                console.error(result.cause);
             } else if (!options.silent) {
                 setError('Failed to fetch users');
             }
@@ -135,27 +109,6 @@ export const AdminPage: React.FC = () => {
         }
     }, []);
 
-    /**
-     * Загружает живые инвайты и историю.
-     * @returns {Promise<void>}
-     */
-    const fetchInviteHistory = useCallback(async () => {
-        try {
-            const response = await retryOnceIfUnauthorized(() => APIGetInviteHistory());
-            if (!response.ok) {
-                return;
-            }
-            const data = (await response.json()) as {
-                live?: IInviteHistoryItem[];
-                history?: IInviteHistoryItem[];
-            };
-            setInviteLive(data.live ?? []);
-            setInviteHistory(data.history ?? []);
-        } catch (err) {
-            console.error(err);
-        }
-    }, []);
-
     useEffect(() => {
         if (authStatus === 'loading') {
             return;
@@ -165,8 +118,7 @@ export const AdminPage: React.FC = () => {
             return;
         }
         fetchUsers();
-        void fetchInviteHistory();
-    }, [authStatus, userId, userRole, fetchUsers, fetchInviteHistory]);
+    }, [authStatus, userId, userRole, fetchUsers]);
 
     /**
      * При регистрации/инвайте/смене роли без Telegram-уведомлений
@@ -196,15 +148,18 @@ export const AdminPage: React.FC = () => {
         }
 
         try {
-            const response = await APIUpdateUserRole(userId || '', newRole);
-            if (response.ok) {
+            const result = await requestJson<void>(
+                () => APIUpdateUserRole(userId || '', newRole),
+                'Failed to update role',
+                { emptySuccess: true },
+            );
+            if (result.ok) {
                 setUsers(prev => prev.map(u => u._id === userId ? { ...u, role: newRole } : u));
-                if (roleLogUserId === userId) {
-                    void loadRoleLog(userId);
-                }
+            } else if (result.cause !== undefined) {
+                console.error(result.cause);
+                alert('An error occurred');
             } else {
-                const data = await response.json().catch(() => ({}));
-                alert(data.message || 'Failed to update role');
+                alert(result.error);
             }
         } catch (err) {
             console.error(err);
@@ -213,88 +168,15 @@ export const AdminPage: React.FC = () => {
     };
 
     /**
-     * Загружает журнал смен ролей для пользователя.
-     * @param targetId - Mongo _id
+     * Подменяет пользователя в списке после записи почты и закрывает форму.
+     * @param targetId Mongo _id
+     * @param updated Ответ сервера
      */
-    const loadRoleLog = async (targetId: string) => {
-        setRoleLogLoading(true);
-        try {
-            const response = await APIGetUserRoleLog(targetId);
-            if (response.ok) {
-                const data = (await response.json()) as { entries?: IRoleLogEntry[] };
-                setRoleLogEntries(data.entries ?? []);
-            } else {
-                setRoleLogEntries([]);
-            }
-        } catch (err) {
-            console.error(err);
-            setRoleLogEntries([]);
-        } finally {
-            setRoleLogLoading(false);
-        }
-    };
-
-    /**
-     * Открывает или закрывает журнал ролей у строки пользователя.
-     * @param targetId - Mongo _id
-     */
-    const toggleRoleLog = (targetId: string) => {
-        if (roleLogUserId === targetId) {
-            setRoleLogUserId(null);
-            setRoleLogEntries([]);
-            return;
-        }
-        setRoleLogUserId(targetId);
-        void loadRoleLog(targetId);
-    };
-
-    /**
-     * Задаёт почту и временный пароль; на почту уходит ссылка подтверждения.
-     * При ошибке бросает исключение, чтобы EmailAuthForm не очищал пароль.
-     */
-    const handleSetEmailLogin = async (
-        targetId: string,
-        targetRole: TRole,
-        email: string,
-        password: string,
-    ) => {
-        if (!user || !canAssignRole(user.role, targetRole, targetRole)) {
-            const message = 'Недостаточно прав для изменения этого пользователя';
-            alert(message);
-            throw new Error(message);
-        }
-        setEmailLoginLoading(true);
-        try {
-            const response = await APISetUserEmailLogin(targetId, email, password);
-            if (!response.ok) {
-                const data = await response.json().catch(() => ({}));
-                const message = data.message || 'Не удалось сохранить почту';
-                alert(message);
-                throw new Error(message);
-            }
-            const updated = await response.json() as IUser & {
-                pendingConfirmation?: boolean;
-            };
-            setUsers((prev) =>
-                prev.map((u) => (u._id === targetId ? { ...u, ...updated } : u)),
-            );
-            setEmailLoginUserId(null);
-            alert(
-                updated.pendingConfirmation
-                    ? 'На почту отправлена ссылка для подтверждения.'
-                    : 'Почта и пароль сохранены.',
-            );
-        } catch (err) {
-            console.error(err);
-            if (err instanceof Error) {
-                throw err;
-            }
-            const message = 'Ошибка при сохранении почты';
-            alert(message);
-            throw new Error(message);
-        } finally {
-            setEmailLoginLoading(false);
-        }
+    const handleEmailSaved = (targetId: string, updated: IUser) => {
+        setUsers((prev) =>
+            prev.map((u) => (u._id === targetId ? { ...u, ...updated } : u)),
+        );
+        setEmailLoginUserId(null);
     };
 
     const handleDeleteUser = async (userId: string, targetRole: TRole) => {
@@ -304,115 +186,22 @@ export const AdminPage: React.FC = () => {
         }
 
         try {
-            const response = await APIDeleteUser(userId || '');
-            if (response.ok) {
+            const result = await requestJson<void>(
+                () => APIDeleteUser(userId || ''),
+                'Failed to delete user',
+                { emptySuccess: true },
+            );
+            if (result.ok) {
                 setUsers(prev => prev.filter(u => u._id !== userId));
+            } else if (result.cause !== undefined) {
+                console.error(result.cause);
+                alert('An error occurred');
             } else {
-                const data = await response.json().catch(() => ({}));
-                alert(data.message || 'Failed to delete user');
+                alert(result.error);
             }
         } catch (err) {
             console.error(err);
             alert('An error occurred');
-        }
-    };
-
-    const openInviteOptions = () => {
-        setInviteAllowTelegram(true);
-        setInviteAllowWeb(true);
-        setInviteInitialRole('guest');
-        setInviteMultiUse(false);
-        setIsInviteOptionsOpen(true);
-    };
-
-    const handleGenerateInvite = async () => {
-        const allowedProviders: TAuthProvider[] = [];
-        if (inviteAllowTelegram) allowedProviders.push('telegram');
-        if (inviteAllowWeb) allowedProviders.push('web');
-
-        if (allowedProviders.length === 0) {
-            alert('Выберите хотя бы один способ входа');
-            return;
-        }
-
-        setInviteLoading(true);
-        setCopied(false);
-        setInviteLink(null);
-        setWebInviteLink(null);
-        setInviteAllowedProviders([]);
-        setInviteCode(null);
-        setInviteRevoked(false);
-
-        try {
-            const response = await APIGenerateInvite({
-                initialRole: inviteInitialRole,
-                allowedProviders,
-                multiUse: inviteMultiUse,
-            });
-            if (response.ok) {
-                const data = await response.json();
-                const providers: TAuthProvider[] = data.allowedProviders ?? allowedProviders;
-                setInviteCode(data.code ?? null);
-                setInviteAllowedProviders(providers);
-                setInviteLink(
-                    providers.includes('telegram')
-                        ? (data.telegramInviteLink || data.inviteLink)
-                        : null,
-                );
-                setWebInviteLink(
-                    providers.includes('web') ? (data.webInviteLink || null) : null,
-                );
-                setIsInviteOptionsOpen(false);
-                setIsInviteModalOpen(true);
-                void fetchInviteHistory();
-            } else {
-                alert('Не удалось сгенерировать ссылку');
-            }
-        } catch (err) {
-            console.error(err);
-            alert('Произошла ошибка');
-        } finally {
-            setInviteLoading(false);
-        }
-    };
-
-    /**
-     * Закрывает текущую многоразовую ссылку, чтобы по ней больше нельзя было войти.
-     */
-    const handleRevokeInvite = async () => {
-        if (!inviteCode) return;
-        setRevokeLoading(true);
-        try {
-            const response = await APIRevokeInvite(inviteCode);
-            if (response.ok) {
-                setInviteRevoked(true);
-                void fetchInviteHistory();
-            } else {
-                alert('Не удалось закрыть ссылку');
-            }
-        } catch (err) {
-            console.error(err);
-            alert('Произошла ошибка');
-        } finally {
-            setRevokeLoading(false);
-        }
-    };
-
-    const handleCopyLink = async () => {
-        if (!inviteLink) return;
-        try {
-            await navigator.clipboard.writeText(inviteLink);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        } catch {
-            const textArea = document.createElement('textarea');
-            textArea.value = inviteLink;
-            document.body.appendChild(textArea);
-            textArea.select();
-            document.execCommand('copy');
-            document.body.removeChild(textArea);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
         }
     };
 
@@ -442,163 +231,10 @@ export const AdminPage: React.FC = () => {
 
     return (
         <div className={css.adminPage}>
-            <AppHeader title="Управление пользователями" backTo="/app" backLabel="Назад">
-                {user && isSuperAdmin(user.role) ? (
-                    <Link className={css.musicAdminLink} to="/admin/music">Музыка</Link>
-                ) : null}
-            </AppHeader>
+            <AppHeader title="Управление пользователями" backTo="/admin" backLabel="К разделам" />
             {error ? <div className={css.error}>{error}</div> : null}
             <div className={css.shell}>
-            <div className={css.inviteSection}>
-                <button
-                    className={css.inviteButton}
-                    onClick={openInviteOptions}
-                    disabled={inviteLoading}
-                >
-                    {inviteLoading ? 'Генерация...' : 'Пригласить пользователя'}
-                </button>
-                {(inviteLive.length > 0 || inviteHistory.length > 0) && (
-                    <div className={css.inviteHistory}>
-                        {inviteLive.length > 0 && (
-                            <>
-                                <p className={css.inviteHistoryTitle}>Живые ссылки</p>
-                                <ul className={css.inviteHistoryList}>
-                                    {inviteLive.map((item) => (
-                                        <li key={item.code}>
-                                            <code>{item.code.slice(0, 8)}…</code>
-                                            {item.multiUse
-                                                ? ` · многоразовая (${item.useCount})`
-                                                : ' · одноразовая'}
-                                            {' · до '}
-                                            {new Date(item.expiresAt).toLocaleDateString('ru-RU')}
-                                        </li>
-                                    ))}
-                                </ul>
-                            </>
-                        )}
-                        {inviteHistory.length > 0 && (
-                            <>
-                                <p className={css.inviteHistoryTitle}>История</p>
-                                <ul className={css.inviteHistoryList}>
-                                    {inviteHistory.slice(0, 10).map((item) => (
-                                        <li key={item.code}>
-                                            <code>{item.code.slice(0, 8)}…</code>
-                                            {item.revokedAt
-                                                ? ' · отозвана'
-                                                : item.usedAt
-                                                  ? ' · использована'
-                                                  : ''}
-                                        </li>
-                                    ))}
-                                </ul>
-                            </>
-                        )}
-                    </div>
-                )}
-            </div>
-
-            <ModalPopup isOpen={isInviteOptionsOpen} onClose={() => setIsInviteOptionsOpen(false)} title="Настройки приглашения">
-                <div className={css.inviteModal}>
-                    <label className={css.inviteLabel}>Начальная роль</label>
-                    <select
-                        className={css.roleSelect}
-                        value={inviteInitialRole}
-                        onChange={(e) => setInviteInitialRole(e.target.value as 'guest' | 'user')}
-                    >
-                        <option value="guest">Гость (ожидает подтверждения)</option>
-                        <option value="user">Пользователь</option>
-                    </select>
-                    <label className={css.inviteLabel}>Способы входа</label>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={inviteAllowTelegram}
-                            onChange={(e) => setInviteAllowTelegram(e.target.checked)}
-                        />
-                        {' '}Telegram Mini App
-                    </label>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={inviteAllowWeb}
-                            onChange={(e) => setInviteAllowWeb(e.target.checked)}
-                        />
-                        {' '}Веб-браузер
-                    </label>
-                    <label>
-                        <input
-                            type="checkbox"
-                            checked={inviteMultiUse}
-                            onChange={(e) => {
-                                const checked = e.target.checked;
-                                setInviteMultiUse(checked);
-                                if (checked) setInviteInitialRole('user');
-                            }}
-                        />
-                        {' '}Ссылка для общего чата
-                    </label>
-                    <button
-                        className={css.copyButton}
-                        onClick={handleGenerateInvite}
-                        disabled={inviteLoading}
-                    >
-                        {inviteLoading ? 'Генерация...' : 'Сгенерировать ссылку'}
-                    </button>
-                </div>
-            </ModalPopup>
-
-            <ModalPopup isOpen={isInviteModalOpen} onClose={() => setIsInviteModalOpen(false)} title="Пригласить пользователя">
-                <div className={css.inviteModal}>
-                    <p className={css.inviteDescription}>
-                        {inviteMultiUse
-                            ? 'Ссылку можно отправить в общий чат. По ней пройдёт несколько человек, пока вы её не закроете. Сама она погаснет через 7 дней.'
-                            : 'Отправьте одноразовую ссылку пользователю. После использования ссылка станет недействительной.'}
-                    </p>
-                    {inviteLink && inviteAllowedProviders.includes('telegram') && (
-                        <div className={css.inviteLinkContainer}>
-                            <label className={css.inviteLabel}>Telegram Mini App</label>
-                            <input
-                                className={css.inviteLinkInput}
-                                value={inviteLink}
-                                readOnly
-                                onClick={(e) => (e.target as HTMLInputElement).select()}
-                            />
-                            <button className={css.copyButton} onClick={handleCopyLink}>
-                                {copied ? 'Скопировано!' : 'Копировать'}
-                            </button>
-                        </div>
-                    )}
-                    {webInviteLink && inviteAllowedProviders.includes('web') && (
-                        <div className={css.inviteLinkContainer}>
-                            <label className={css.inviteLabel}>Веб-ссылка</label>
-                            <input
-                                className={css.inviteLinkInput}
-                                value={webInviteLink}
-                                readOnly
-                                onClick={(e) => (e.target as HTMLInputElement).select()}
-                            />
-                        </div>
-                    )}
-                    {inviteMultiUse && inviteCode && !inviteRevoked && (
-                        <button
-                            className={css.copyButton}
-                            onClick={handleRevokeInvite}
-                            disabled={revokeLoading}
-                        >
-                            {revokeLoading ? 'Закрытие...' : 'Закрыть ссылку'}
-                        </button>
-                    )}
-                    {inviteRevoked && (
-                        <p className={css.inviteDescription}>Ссылка закрыта. Новые регистрации по ней не проходят.</p>
-                    )}
-                    <button
-                        className={css.closeModalButton}
-                        onClick={() => setIsInviteModalOpen(false)}
-                    >
-                        Закрыть
-                    </button>
-                </div>
-            </ModalPopup>
+            <InvitesSection />
 
             <div className={css.filters}>
                 <input
@@ -637,14 +273,15 @@ export const AdminPage: React.FC = () => {
                             actor={user}
                             menuOpen={openMenuId === person._id}
                             roleLogOpen={roleLogUserId === person._id}
-                            roleLogLoading={roleLogLoading && roleLogUserId === person._id}
-                            roleLogEntries={roleLogUserId === person._id ? roleLogEntries : []}
                             emailFormOpen={emailLoginUserId === person._id}
-                            emailLoading={emailLoginLoading}
                             onToggleMenu={() => {
                                 setOpenMenuId((current) => (current === person._id ? null : person._id || null));
                             }}
-                            onToggleRoleLog={() => toggleRoleLog(person._id || '')}
+                            onToggleRoleLog={() => {
+                                setRoleLogUserId((current) => (
+                                    current === person._id ? null : person._id || null
+                                ));
+                            }}
                             onToggleEmail={() => {
                                 setEmailLoginUserId((current) => (
                                     current === person._id ? null : person._id || null
@@ -671,12 +308,7 @@ export const AdminPage: React.FC = () => {
                                     role: person.role,
                                 });
                             }}
-                            onSubmitEmail={(email, password) => handleSetEmailLogin(
-                                person._id || '',
-                                person.role,
-                                email,
-                                password,
-                            )}
+                            onEmailSaved={(updated) => handleEmailSaved(person._id || '', updated)}
                         />
                     ))}
                 </div>

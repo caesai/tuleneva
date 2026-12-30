@@ -4,6 +4,7 @@
 import React, {
     useCallback,
     useEffect,
+    useMemo,
     useRef,
     useState,
     type ReactNode,
@@ -28,6 +29,8 @@ interface WebSocketProviderProps {
 
 /**
  * Держит одно WS-соединение; компоненты подписываются через {@link useWebSocket}.
+ * Входящие сообщения рассылаются подписчикам и не пишутся в React state,
+ * чтобы чужие события студии не перерисовывали страницы без нужды.
  */
 export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
     children,
@@ -36,7 +39,6 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
     maxReconnectAttempts = 10,
 }) => {
     const [isConnected, setIsConnected] = useState(false);
-    const [lastMessage, setLastMessage] = useState<WebSocketMessage | null>(null);
 
     const wsRef = useRef<WebSocket | null>(null);
     const reconnectAttemptsRef = useRef(0);
@@ -78,7 +80,6 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
             ws.onmessage = (event) => {
                 try {
                     const message: WebSocketMessage = JSON.parse(event.data);
-                    setLastMessage(message);
                     subscribersRef.current.forEach((cb) => {
                         try {
                             cb(message);
@@ -148,10 +149,13 @@ export const WebSocketProvider: React.FC<WebSocketProviderProps> = ({
         };
     }, [connect, clearReconnectTimeout]);
 
+    const value = useMemo(
+        () => ({ isConnected, subscribe, reconnect }),
+        [isConnected, subscribe, reconnect],
+    );
+
     return (
-        <WebSocketContext.Provider
-            value={{ isConnected, lastMessage, subscribe, reconnect }}
-        >
+        <WebSocketContext.Provider value={value}>
             {children}
         </WebSocketContext.Provider>
     );

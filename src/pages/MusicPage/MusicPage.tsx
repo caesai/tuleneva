@@ -1,11 +1,12 @@
 /**
  * @file Каталог музыки и страница одной записи.
+ * Плеер на записи берёт лёгкий WebP, не полный JPEG. Карточки каталога остаются на /cover.
  * Синглы — опубликованные записи, которых нет ни в одном опубликованном альбоме или плейлисте.
  * Прямая ссылка и `?track=` останавливаются в конце. Переход из каталога продолжает порядок альбома.
- * Навигация — общая липкая шапка: логотип на каталоге, назад и «Поделиться» на записи.
- * Старт, дослушивание и шаринг пишут анонимную статистику.
+ * Навигация — общая липкая шапка: логотип на каталоге, назад, «Скачать» и «Поделиться» на записи.
+ * Старт, дослушивание и шаринг пишут анонимную статистику. Скачивание в неё не входит.
  */
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
     collectionCoverUrl,
@@ -13,6 +14,7 @@ import {
     fetchMusicCatalog,
     fetchPublishedTrack,
     trackAudioUrl,
+    trackCoverDisplayUrl,
     trackCoverUrl,
 } from '@/api/music.api.ts';
 import { TrackPlayer } from '@/components/TrackPlayer/TrackPlayer.tsx';
@@ -20,13 +22,17 @@ import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
 import { CatalogSkeleton, TrackPageSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { MUSIC_PAGE_META, toAbsoluteUrl, type IPageMeta } from '@/config/siteMeta.ts';
+import { collectionPublicPath, trackPublicPath } from '../../../shared/musicSlug.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
+import { useCoverDisplayWidth } from '@/music/coverDisplay.ts';
 import { captureListenSource } from '@/music/listenStats.ts';
 import type { IMusicCatalog, IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
+import { DownloadTrackLink } from './DownloadTrackLink.tsx';
 import { SharePageButton } from './SharePageButton.tsx';
 import { TrackRows } from './TrackRows.tsx';
+import { useCanonicalMusicPath } from './useCanonicalMusicPath.ts';
 import css from './MusicPage.module.css';
 
 /**
@@ -56,12 +62,14 @@ const typeLabel = (type: IMusicCollection['type']): string => (
 );
 
 /**
- * Сетка обложек или одна запись по старой ссылке /music/:trackId.
+ * Сетка обложек или одна запись. Канонический адрес — /music/track/:slug.
+ * Старый /music/:id остаётся и заменяется на slug.
  * @returns Страница
  */
 export const MusicPage: React.FC = () => {
     const { trackId } = useParams();
     const navigate = useNavigate();
+    const displayWidth = useCoverDisplayWidth();
     const location = useLocation();
     const routeState = location.state as { play?: boolean; fromCatalog?: boolean } | null;
     const playOnOpen = Boolean(routeState?.play);
@@ -81,24 +89,71 @@ export const MusicPage: React.FC = () => {
     const [error, setError] = useState<string | null>(null);
     const [reloadKey, setReloadKey] = useState(0);
     const [playRequest, setPlayRequest] = useState(0);
+    /** Уже загруженный экран. Смена hex → slug не сбрасывает плеер. */
+    const loadedKey = useRef<string | null>(null);
+    const loadedReload = useRef(0);
+    /**
+     * Запись для проверки «тот же экран» без подписки эффекта.
+     * `track` в зависимостях обрывал загрузку: setTrack снимал эффект,
+     * повторный прогон выходил по sameTrack и не доходил до setLoading(false).
+     */
+    const trackRef = useRef(track);
+    trackRef.current = track;
+    /**
+     * Текущий запрос. Cleanup помечает его отменённым.
+     * Ранний выход того же экрана (id → slug, повтор StrictMode) снимает отмену,
+     * чтобы загрузка дошла до setLoading(false).
+     */
+    const loadToken = useRef<{ cancelled: boolean } | null>(null);
 
     useEffect(() => {
-        let cancelled = false;
+        const currentTrack = trackRef.current;
+        const sameTrack = Boolean(
+            currentTrack && trackId && (currentTrack.id === trackId || currentTrack.slug === trackId),
+        );
+        /**
+         * Повтор того же экрана не стартует загрузку заново.
+         * Cleanup уже пометил запрос отменённым; для смены id → slug это ложная отмена.
+         */
+        const keepCurrentLoad = () => {
+            if (loadToken.current) {
+                loadToken.current.cancelled = false;
+            }
+        };
+        if (sameTrack && loadedReload.current === reloadKey) {
+            loadedKey.current = trackId ?? null;
+            keepCurrentLoad();
+            return undefined;
+        }
+        if (
+            !trackId
+            && loadedKey.current === 'catalog'
+            && loadedReload.current === reloadKey
+            && currentTrack === null
+        ) {
+            keepCurrentLoad();
+            return undefined;
+        }
+        loadedKey.current = trackId ?? 'catalog';
+        loadedReload.current = reloadKey;
+        const token = { cancelled: false };
+        loadToken.current = token;
         setLoading(true);
         setError(null);
         setMissing(false);
         const run = async () => {
             if (!trackId) {
                 const next = await fetchMusicCatalog();
-                if (!cancelled) {
-                    setCatalog(next);
-                    setTrack(null);
-                    setAlbum(null);
+                if (token.cancelled) {
+                    return;
                 }
+                setCatalog(next);
+                setTrack(null);
+                setAlbum(null);
                 return;
             }
             const nextTrack = await fetchPublishedTrack(trackId);
-            if (cancelled) {
+            if (token.cancelled) {
                 return;
             }
             if (!nextTrack) {
@@ -111,55 +166,70 @@ export const MusicPage: React.FC = () => {
             if (nextTrack.albumId) {
                 try {
                     const nextAlbum = await fetchCollection(nextTrack.albumId);
-                    if (!cancelled) {
-                        setAlbum(nextAlbum.type === 'album' ? nextAlbum : null);
+                    if (token.cancelled) {
+                        return;
                     }
+                    setAlbum(nextAlbum.type === 'album' ? nextAlbum : null);
                 } catch {
-                    if (!cancelled) {
-                        setAlbum(null);
+                    if (token.cancelled) {
+                        return;
                     }
+                    setAlbum(null);
                 }
-            } else if (!cancelled) {
+            } else if (!token.cancelled) {
                 setAlbum(null);
             }
         };
         run()
             .catch((err: unknown) => {
-                if (!cancelled) {
+                if (!token.cancelled) {
                     setError(err instanceof Error ? err.message : 'Не удалось загрузить музыку.');
                 }
             })
             .finally(() => {
-                if (!cancelled) {
+                if (!token.cancelled) {
                     setSettledView(trackId ?? 'catalog');
                     setLoading(false);
                 }
             });
         return () => {
-            cancelled = true;
+            token.cancelled = true;
         };
     }, [reloadKey, trackId]);
 
     useEffect(() => {
-        if (playOnOpen && track && track.id === trackId) {
+        if (playOnOpen && track && (track.id === trackId || track.slug === trackId)) {
             setPlayRequest((value) => value + 1);
         }
     }, [playOnOpen, track, trackId]);
 
+    const canonicalPath = track && trackId && (track.id === trackId || track.slug === trackId)
+        ? trackPublicPath(track.slug || track.id)
+        : null;
+    useCanonicalMusicPath(canonicalPath);
+
     const pageMeta = useMemo<IPageMeta>(() => {
-        if (!track) {
+        if (!track || !canonicalPath) {
             return MUSIC_PAGE_META;
         }
+        const description = track.description || `${track.title}. ${track.credits}`;
         return {
             ...MUSIC_PAGE_META,
             title: `${track.title} — Тюленева 25`,
-            description: track.description || `${track.title}. ${track.credits}`,
-            canonicalPath: `/music/${track.id}`,
+            description,
+            canonicalPath,
             ogType: 'music.song',
             ogImagePath: track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : MUSIC_PAGE_META.ogImagePath,
             ogImageAlt: track.title,
+            jsonLd: {
+                '@context': 'https://schema.org',
+                '@type': 'MusicRecording',
+                name: track.title,
+                description,
+                url: toAbsoluteUrl(canonicalPath),
+            },
         };
-    }, [track]);
+    }, [canonicalPath, track]);
     usePageMeta(pageMeta);
 
     const order = album?.tracks ?? [];
@@ -175,14 +245,16 @@ export const MusicPage: React.FC = () => {
      * @param play Начать воспроизведение
      */
     const openTrack = useCallback((id: string, play: boolean) => {
-        navigate(`/music/${id}`, { state: { play, fromCatalog: true } });
-    }, [navigate]);
+        const item = catalog.singles.find((row) => row.id === id)
+            ?? (album?.tracks ?? []).find((row) => row.id === id);
+        navigate(trackPublicPath(item?.slug || id), { state: { play, fromCatalog: true } });
+    }, [album?.tracks, catalog.singles, navigate]);
 
     const advanceTrack = useCallback(() => {
         if (!nextTrack) {
             return;
         }
-        navigate(`/music/${nextTrack.id}`, { state: { fromCatalog: true } });
+        navigate(trackPublicPath(nextTrack.slug || nextTrack.id), { state: { fromCatalog: true } });
     }, [navigate, nextTrack]);
 
     const quiet = catalog.collections.length === 0 && catalog.singles.length === 0;
@@ -194,14 +266,30 @@ export const MusicPage: React.FC = () => {
                 title="Музыка"
                 backTo={trackId ? '/music' : undefined}
                 backLabel="Вся музыка"
+                holdTop
             >
                 {track ? (
-                    <SharePageButton
-                        title={`${track.title} — Тюленева 25`}
-                        url={toAbsoluteUrl(`/music/${track.id}`)}
-                        trackId={track.id}
-                        albumId={track.albumId}
-                    />
+                    <>
+                        <DownloadTrackLink
+                            className={css.shareButton}
+                            id={track.id}
+                            title={track.title}
+                            credits={track.credits}
+                            audioVersion={track.audioVersion}
+                            coverVersion={track.coverVersion}
+                            albumTitle={album?.title ?? null}
+                            trackNumber={selectedIndex >= 0 ? selectedIndex + 1 : null}
+                            trackCount={album ? order.length : null}
+                            artworkFromId={!track.hasCover && album?.hasCover ? album.id : null}
+                            artworkCoverVersion={!track.hasCover && album?.hasCover ? album.coverVersion : null}
+                        />
+                        <SharePageButton
+                            title={`${track.title} — Тюленева 25`}
+                            url={toAbsoluteUrl(trackPublicPath(track.slug || track.id))}
+                            trackId={track.id}
+                            albumId={track.albumId}
+                        />
+                    </>
                 ) : null}
             </AppHeader>
             <div className={css.page}>
@@ -231,7 +319,7 @@ export const MusicPage: React.FC = () => {
                         <li key={collection.id}>
                             <Link
                                 className={css.coverCard}
-                                to={`/music/${collection.type === 'album' ? 'album' : 'playlist'}/${collection.id}`}
+                                to={collectionPublicPath(collection.type, collection.slug || collection.id)}
                             >
                                 {collection.hasCover ? (
                                     <FadeImg
@@ -277,14 +365,16 @@ export const MusicPage: React.FC = () => {
                     <h1 className={css.title}>{track.title}</h1>
                     {album ? (
                         <p className={css.back}>
-                            <Link to={`/music/album/${album.id}`}>{`Альбом «${album.title}»`}</Link>
+                            <Link to={collectionPublicPath('album', album.slug || album.id)}>{`Альбом «${album.title}»`}</Link>
                         </p>
                     ) : null}
                     <TrackPlayer
                         title={track.title}
                         credits={track.credits}
                         description={track.description}
-                        coverUrl={track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : null}
+                        coverUrl={track.hasCover
+                            ? trackCoverDisplayUrl(track.id, track.coverVersion, displayWidth)
+                            : null}
                         src={trackAudioUrl(track.id, track.audioVersion)}
                         playRequest={playRequest}
                         hasPrevious={selectedIndex > 0}

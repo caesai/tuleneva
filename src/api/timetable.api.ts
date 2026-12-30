@@ -1,6 +1,13 @@
 import type { TRehearsalType } from '@/types/timetable.types.ts';
 import { getTelegramInitData } from '@/auth/calendarAuth.ts';
-import { BOOK_URL, CANCEL_URL, HOURS_URL, TIMETABLE_URL, getAuthHeaders } from './base.api.ts';
+import {
+    BOOK_URL,
+    CANCEL_URL,
+    CLOSED_DAYS_URL,
+    HOURS_URL,
+    TIMETABLE_URL,
+    getAuthHeaders,
+} from './base.api.ts';
 
 /**
  * Заголовки календаря. Без JWT прикладывает init data, чтобы гость из списка
@@ -56,14 +63,19 @@ export const readBookFailure = async (response: Response): Promise<{
         pastHours?: unknown;
         invalidHours?: unknown;
         conflictingHours?: unknown;
+        closedHours?: unknown;
+        closed?: unknown;
     } | null;
-    const rejectedHours = [body?.pastHours, body?.invalidHours, body?.conflictingHours]
+    const rejectedHours = [body?.pastHours, body?.invalidHours, body?.conflictingHours, body?.closedHours]
         .flatMap((value) => (
             Array.isArray(value)
                 ? value.filter((hour): hour is string => typeof hour === 'string')
                 : []
         ));
 
+    if (body?.closed === true) {
+        return { message: 'В этот день студия закрыта.', rejectedHours };
+    }
     if (response.status === 409) {
         return { message: 'Это время уже занято.', rejectedHours };
     }
@@ -97,6 +109,38 @@ export const APIPostBookRehearsal = async (date: string, hours: string[], band_n
             rehearsalType,
         }),
         headers: getAuthHeaders(),
+    });
+};
+
+/**
+ * Закрывает день целиком. Сообщения в Telegram уходят только при notify: true.
+ * @param date Дата DD/MM/YYYY
+ * @param note Короткий комментарий, можно пустой
+ * @param notify true — явно подтверждённая отправка записавшимся
+ * @returns Ответ POST /api/closed-days
+ */
+export const APICloseStudioDay = async (
+    date: string,
+    note: string,
+    notify: boolean,
+): Promise<Response> => {
+    return await fetch(CLOSED_DAYS_URL, {
+        method: 'POST',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ date, note, notify }),
+    });
+};
+
+/**
+ * Снова открывает день. Уведомление не отправляется.
+ * @param date Дата DD/MM/YYYY
+ * @returns Ответ DELETE /api/closed-days
+ */
+export const APIReopenStudioDay = async (date: string): Promise<Response> => {
+    return await fetch(CLOSED_DAYS_URL, {
+        method: 'DELETE',
+        headers: getAuthHeaders(),
+        body: JSON.stringify({ date }),
     });
 };
 

@@ -2,17 +2,14 @@
  * Express application factory (no listen, no Telegraf launch).
  * `trust proxy` берётся из `TRUST_PROXY` (по умолчанию `loopback`).
  */
-import express from 'express';
+import express, { type NextFunction, type Request, type Response } from 'express';
 import cors from 'cors';
-import jwt from 'jsonwebtoken';
+import jwt, { type JwtPayload, type VerifyErrors } from 'jsonwebtoken';
 import mongoose from 'mongoose';
-import { Markup as TelegrafMarkup } from 'telegraf';
-const Markup = TelegrafMarkup as any;
 
 import User from './models/User';
-import RoleChangeLog from './models/RoleChangeLog';
 import { createAuthRouter } from './auth/authRoutes';
-import { signAuthToken, buildAuthResponse, toPublicUser } from './auth/tokenService';
+import { signAuthToken, buildAuthResponse } from './auth/tokenService';
 import {
     parseTelegramUser,
 } from './auth/telegramProvider';
@@ -20,26 +17,25 @@ import {
     findUserByTelegramId,
     upsertTelegramUser,
 } from './auth/identityService';
-import { isAdminLike, isStudioRole, canAssignRole, canDeleteUser } from './auth/roleHelpers';
 import { requireAdmin } from './auth/requireAdmin';
 import { requireDbUser } from './auth/requireDbUser';
 import { createOptionalAuth } from './auth/optionalAuth';
-import {
-    linkEmailCredentials,
-    mapDuplicateEmailError,
-    getEmailErrorStatus,
-} from './auth/emailProvider';
 import { createSmtpSendMail } from './auth/mailer';
 import { safeNotify } from './notifications/telegramNotify';
 import { createBooking } from './booking/createBooking';
-import { latestBandNamesByUser } from './booking/latestBandNames';
+import { closeStudioDay, reopenStudioDay } from './booking/closedDays';
 import { createMusicRouter } from './music/musicRoutes';
+import { createBookingStatsRouter } from './booking/statsRoutes';
+import { createRentRouter } from './rent/rentRoutes';
+import { createUserRouter } from './users/userRoutes';
 import { registerMusicHtmlRoutes } from './seo/musicHtml';
 import type { ObjectStorage } from './storage/objectStorage';
 import { isStealthMode } from './config/stealthMode';
 import { resolveTrustProxy } from './config/trustProxy';
 import { createPresetRateLimiter } from './auth/rateLimit';
 import { createCalendarAccess } from './auth/calendarAccess';
+import { createContactRouter } from './contact/contactRoutes';
+import { caughtLog } from './caughtError';
 
 /**
  * Запускает Telegram-уведомление после уже отправленного ответа.
@@ -47,12 +43,12 @@ import { createCalendarAccess } from './auth/calendarAccess';
  * @param {(() => Promise<unknown>) | undefined} afterResponse
  * @returns {void}
  */
-const notifyAfterResponse = (afterResponse) => {
+const notifyAfterResponse = (afterResponse: (() => Promise<unknown>) | undefined) => {
     if (!afterResponse) return;
     try {
         safeNotify(afterResponse());
     } catch (err) {
-        console.error('Background telegram notify failed:', err?.message || err);
+        console.error('Background telegram notify failed:', caughtLog(err));
     }
 };
 
@@ -64,6 +60,9 @@ const notifyAfterResponse = (afterResponse) => {
  * @param {string} [options.webAppBaseUrl]
  * @param {Function} [options.notifyAdmins]
  * @param {Function} [options.notifyUser] - Отправка сообщения пользователю (с таймаутом)
+ * @param {Function} [options.notifyOwner] - Best-effort пинг super_admin о письме с главной. true, если дошло
+ * @param {string|null} [options.botUsername] - Имя бота для ссылки ответа гостю. Пусто — ссылку не отдаём
+ * @param {Function} [options.sendVisitorReply] - Сообщение гостю в Telegram. Ошибка доставки не глотается
  * @param {Function} [options.broadcastUpdate]
  * @param {Function|null} [options.sendMail] - Отправка писем; по умолчанию SMTP из env
  * @param {import('telegraf').Telegraf|null} [options.telegramBot] - Бот для webhook
@@ -80,6 +79,9 @@ const createApp = ({
     webAppBaseUrl = 'https://tuleneva25.ru',
     notifyAdmins = async (..._args: any[]) => {},
     notifyUser = async (..._args: any[]) => {},
+    notifyOwner = async () => false,
+    botUsername = null,
+    sendVisitorReply = undefined,
     broadcastUpdate = (..._args: any[]) => {},
     sendMail = undefined,
     telegramBot = null,
@@ -99,6 +101,7 @@ const createApp = ({
     app.set('trust proxy', resolveTrustProxy());
     const bookLimit = createPresetRateLimiter('book');
     const cancelLimit = createPresetRateLimiter('cancel');
+    const closedDayLimit = createPresetRateLimiter('closedDay');
     /**
      * Общий счётчик с POST /api/auth/providers/telegram/register:
      * legacy-алиас не удваивает бюджет.
@@ -110,6 +113,18 @@ const createApp = ({
         allowedHeaders: ['Content-Type', 'Authorization', 'X-Telegram-Init-Data'],
     }));
     app.use(express.json({ limit: '32kb' }));
+    // Защита от NoSQL-операторов ($ne, $gt и т.п.) во входящем JSON.
+    const hasDollarKey = (value: unknown): boolean => {
+        if (!value || typeof value !== 'object') return false;
+        if (Array.isArray(value)) return value.some(hasDollarKey);
+        return Object.entries(value).some(([k, v]) => k.startsWith('$') || hasDollarKey(v));
+    };
+    app.use((req, res, next) => {
+        if (hasDollarKey(req.body)) {
+            return res.status(400).json({ error: 'Invalid request payload' });
+        }
+        next();
+    });
 
 /**
  * @route GET /api/config
@@ -156,7 +171,10 @@ app.post('/api/telegram/webhook', (req, res) => {
     );
     // Сразу 200, чтобы Telegram не ретраил; ответ пользователю уходит через Worker отдельно.
     res.sendStatus(200);
-    telegramBot.handleUpdate(req.body).catch((err) => {
+    telegramBot.handleUpdate(req.body).catch((err: {
+        message?: string;
+        on?: { method?: string };
+    }) => {
         console.error(
             'Telegram webhook handleUpdate failed:',
             err?.message || err,
@@ -174,17 +192,22 @@ app.post('/api/telegram/webhook', (req, res) => {
  * @param {import('express').NextFunction} next - Функция передачи управления следующему middleware.
  * @returns {void}
  */
-const authenticateToken = (req, res, next) => {
+const authenticateToken = (req: Request, res: Response, next: NextFunction) => {
     const authHeader = req.headers['authorization'];
     const token = authHeader && authHeader.split(' ')[1]; // Bearer <token>
 
     if (token == null) return res.sendStatus(401); // No token
 
-    jwt.verify(token, jwtSecret, (err, user) => {
-        if (err) return res.sendStatus(403); // Invalid token
-        req.user = user; // Attach user info (userId, role) to request
-        next();
-    });
+    // Секрет фабрики — строка. В токене лежат userId и role.
+    jwt.verify(
+        token,
+        jwtSecret as string,
+        (err: VerifyErrors | null, user: JwtPayload | string | undefined) => {
+            if (err) return res.sendStatus(403); // Invalid token
+            req.user = user as Express.Request['user'];
+            next();
+        },
+    );
 };
 
 /**
@@ -199,9 +222,9 @@ const authenticateToken = (req, res, next) => {
  */
 const optionalAuthenticate = createOptionalAuth(jwtSecret);
 
-const verifyUserExists = async (req, res, next) => {
+const verifyUserExists = async (req: Request, res: Response, next: NextFunction) => {
     try {
-        const user = await User.findById(req.user.userId);
+        const user = await User.findById(req.user!.userId);
         if (!user) {
             return res.status(404).json({ error: 'User not found.' });
         }
@@ -218,6 +241,42 @@ app.use('/api/music', createMusicRouter({
     verifyUserExists,
     optionalAuthenticate,
     objectStorage: objectStorage as ObjectStorage | null,
+}));
+
+/**
+ * Журнал общей аренды. Коллекции создаёт Mongoose при первом обращении.
+ * Уведомлений в Telegram здесь нет.
+ */
+app.use('/api/rent', createRentRouter({
+    authenticateToken,
+    verifyUserExists,
+}));
+
+/**
+ * Сводка броней за месяц. Считается по слотам Rehearsal, аренду не читает.
+ * @route GET /api/bookings/stats
+ */
+app.use('/api/bookings', createBookingStatsRouter({
+    authenticateToken,
+    verifyUserExists,
+}));
+
+/**
+ * Письма с главной. Гость пишет без JWT. Ящик — только super_admin.
+ * Пинг в Telegram не задерживает ответ.
+ * @route POST /api/contact
+ * @route GET /api/contact/unread-count
+ * @route GET /api/contact
+ * @route POST /api/contact/:id/reply
+ * @route PATCH /api/contact/:id/read
+ * @route DELETE /api/contact/:id
+ */
+app.use('/api/contact', createContactRouter({
+    authenticateToken,
+    verifyUserExists,
+    notifyOwner,
+    botUsername,
+    sendVisitorReply,
 }));
 
 registerMusicHtmlRoutes(app, {
@@ -289,237 +348,21 @@ app.post('/api/users/register', telegramRegisterLimit, async (req, res) => {
     }
 });
 
+/**
+ * Список, роль, журнал, почта и удаление. Только admin / super_admin.
+ * Legacy GET /api/users/info и POST /api/users/register остаются выше.
+ */
+app.use('/api/users', createUserRouter({
+    authenticateToken,
+    verifyUserExists,
+    notifyUser,
+    miniAppUrl,
+    webAppBaseUrl,
+    sendMail: mailSender,
+    broadcastUpdate,
+}));
+
 // Protected Endpoints
-
-/**
- * @route GET /api/users
- * @description Получает список всех пользователей.
- * @access Admin
- * @returns {Array<Object>} Список пользователей.
- */
-app.get('/api/users', authenticateToken, verifyUserExists, requireAdmin, async (req, res) => {
-    try {
-        const users = await User.find();
-        const bands = await latestBandNamesByUser();
-        res.json(users.map((u) => ({
-            ...toPublicUser(u),
-            bandName: bands.get(String(u._id)) ?? null,
-        })));
-    } catch (err) {
-        res.status(500).json({ message: err.message });
-    }
-});
-
-// Admin endpoints
-
-/**
- * @route PUT /api/users/:id/role
- * @description Изменяет роль пользователя. Только для администраторов.
- * @access Admin
- * @param {string} req.params.id - ID пользователя.
- * @param {string} req.body.role - Новая роль ('admin', 'user', 'guest').
- * @returns {Object} Обновленный объект пользователя.
- */
-app.put('/api/users/:id/role', authenticateToken, verifyUserExists, async (req, res) => {
-    const dbUser = requireDbUser(req, res);
-    if (!dbUser) return;
-    if (!isAdminLike(dbUser.role)) {
-        return res.status(403).json({ message: 'Access denied' });
-    }
-
-    const { id } = req.params;
-    const { role } = req.body;
-
-    if (!isStudioRole(role)) {
-        return res.status(400).json({ message: 'Invalid role provided.' });
-    }
-
-    if (String(id) === String(dbUser._id)) {
-        return res.status(403).json({ message: 'Cannot change your own role.' });
-    }
-
-    try {
-        const user = await User.findById(id);
-        if (!user) {
-            return res.status(404).json({ message: 'User not found.' });
-        }
-
-        if (!canAssignRole(dbUser.role, user.role, role)) {
-            return res.status(403).json({ message: 'Insufficient permissions to assign this role.' });
-        }
-
-        const oldRole = user.role;
-        user.role = role;
-        await user.save();
-
-        try {
-            await RoleChangeLog.create({
-                actorId: dbUser._id,
-                targetId: user._id,
-                fromRole: oldRole,
-                toRole: role,
-            });
-        } catch (logErr) {
-            console.error('Role change log failed:', logErr?.message || logErr);
-        }
-
-        res.json(toPublicUser(user));
-        broadcastUpdate('users_update', { reason: 'role_change' });
-
-        if (oldRole === 'guest' && role === 'user' && user.telegram_id) {
-            const message = `
-                    Авторизация подтверждена, теперь вы можете бронировать репетиции, для этого запустите мини аппку по кнопке
-                `;
-            safeNotify(
-                notifyUser(
-                    user.telegram_id,
-                    message,
-                    Markup.inlineKeyboard([
-                        [Markup.button.webApp('Запустить мини аппку', miniAppUrl)],
-                    ]),
-                ),
-            );
-        }
-    } catch (err) {
-        res.status(500).json({ message: err.message });
-    }
-});
-
-/**
- * @route GET /api/users/:id/role-log
- * @description Журнал смен ролей для пользователя (компактный список).
- * @access Admin
- */
-app.get('/api/users/:id/role-log', authenticateToken, verifyUserExists, async (req, res) => {
-    const dbUser = requireDbUser(req, res);
-    if (!dbUser) return;
-    if (!isAdminLike(dbUser.role)) {
-        return res.status(403).json({ message: 'Access denied' });
-    }
-
-    const { id } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(id)) {
-        return res.status(400).json({ message: 'Invalid user id.' });
-    }
-
-    try {
-        const entries = await RoleChangeLog.find({ targetId: id })
-            .sort({ createdAt: -1 })
-            .limit(20)
-            .lean();
-        res.json({
-            entries: entries.map((e) => ({
-                id: String(e._id),
-                actorId: String(e.actorId),
-                targetId: String(e.targetId),
-                fromRole: e.fromRole,
-                toRole: e.toRole,
-                createdAt: e.createdAt,
-            })),
-        });
-    } catch (err) {
-        res.status(500).json({ message: err.message });
-    }
-});
-
-/**
- * @route DELETE /api/users/:id
- * @description Удаляет пользователя. Только для администраторов.
- * @access Admin
- * @param {string} req.params.id - ID пользователя для удаления.
- * @returns {Object} Сообщение об успешном удалении.
- */
-/**
- * @route PUT /api/users/:id/email-login
- * @description Админ задаёт почту и пароль; на почту уходит ссылка подтверждения.
- * @access Admin
- */
-app.put('/api/users/:id/email-login', authenticateToken, verifyUserExists, async (req, res) => {
-    const dbUser = requireDbUser(req, res);
-    if (!dbUser) return;
-    if (!isAdminLike(dbUser.role)) {
-        return res.status(403).json({ message: 'Access denied' });
-    }
-
-    const { id } = req.params;
-    const { email, password } = req.body || {};
-
-    try {
-        const targetUser = await User.findById(id);
-        if (!targetUser) {
-            return res.status(404).json({ message: 'User not found.' });
-        }
-
-        // Те же границы, что для смены роли: admin не трогает admin/super_admin
-        if (!canAssignRole(dbUser.role, targetUser.role, targetUser.role)) {
-            return res.status(403).json({ message: 'Insufficient permissions to edit this user.' });
-        }
-
-        const { user: updated, pendingConfirmation } = await linkEmailCredentials(
-            targetUser,
-            email,
-            password,
-            {
-                skipCurrentPassword: true,
-                webAppBaseUrl,
-                sendMail: mailSender,
-            },
-        );
-        res.status(200).json({
-            ...toPublicUser(updated),
-            pendingConfirmation,
-            message: pendingConfirmation
-                ? 'Confirmation email sent'
-                : 'Password updated',
-        });
-    } catch (err) {
-        const mapped = mapDuplicateEmailError(err);
-        console.error('Admin email-login error:', mapped);
-        const statusFromErr = getEmailErrorStatus(mapped);
-        const mappedMessage = mapped instanceof Error ? mapped.message : '';
-        const status = statusFromErr
-            || (mappedMessage.includes('Invalid') || mappedMessage.includes('Password')
-                || mappedMessage.includes('Current password')
-                ? 400
-                : 500);
-        const message = statusFromErr === 409
-            ? 'Email already in use'
-            : (statusFromErr && statusFromErr < 500
-                ? mappedMessage
-                : 'Failed to set email login');
-        res.status(status).json({ message });
-    }
-});
-
-app.delete('/api/users/:id', authenticateToken, verifyUserExists, async (req, res) => {
-    const dbUser = requireDbUser(req, res);
-    if (!dbUser) return;
-    if (!isAdminLike(dbUser.role)) {
-        return res.status(403).json({ message: 'Access denied' });
-    }
-
-    const { id } = req.params;
-
-    try {
-        const targetUser = await User.findById(id);
-        if (!targetUser) {
-            return res.status(404).json({ message: 'User not found.' });
-        }
-
-        if (!canDeleteUser(dbUser.role, targetUser, dbUser._id)) {
-            return res.status(403).json({ message: 'Insufficient permissions to delete this user.' });
-        }
-
-        const user = await User.findByIdAndDelete(id);
-        if (!user) {
-            return res.status(404).json({ message: 'User not found.' });
-        }
-        res.json({ message: 'User deleted successfully.' });
-        broadcastUpdate('users_update', { reason: 'user_deleted' });
-    } catch (err) {
-        res.status(500).json({ message: err.message });
-    }
-});
 
 /**
  * @route POST /api/book
@@ -583,8 +426,60 @@ app.delete('/api/cancel', cancelLimit, authenticateToken, verifyUserExists, asyn
 });
 
 /**
+ * @route POST /api/closed-days
+ * @description Закрывает календарный день студии целиком. Брони не отменяет.
+ * Telegram уходит только при `notify: true` и только записавшимся на этот день.
+ * @access admin / super_admin
+ * @param {string} req.body.date - Дата DD/MM/YYYY (сутки Europe/Moscow)
+ * @param {string} [req.body.note] - Короткий комментарий, до 200 символов
+ * @param {boolean} [req.body.notify] - true отправляет сообщения; иначе тишина
+ * @returns {Object} closed, date, note, affectedUsers, notified
+ */
+app.post('/api/closed-days', closedDayLimit, authenticateToken, verifyUserExists, requireAdmin, async (req, res) => {
+    const dbUser = requireDbUser(req, res);
+    if (!dbUser) return;
+
+    try {
+        const result = await closeStudioDay({
+            dbUser,
+            body: req.body,
+            notifyUser,
+            broadcastUpdate,
+        });
+        res.status(result.status).json(result.body);
+    } catch (err) {
+        console.error('An error occurred while closing a studio day:', err);
+        res.status(500).json({ error: 'An internal server error occurred.' });
+    }
+});
+
+/**
+ * @route DELETE /api/closed-days
+ * @description Снова открывает день для новых броней. Сообщения не отправляет.
+ * @access admin / super_admin
+ * @param {string} req.body.date - Дата DD/MM/YYYY
+ * @returns {Object} closed: false и date
+ */
+app.delete('/api/closed-days', closedDayLimit, authenticateToken, verifyUserExists, requireAdmin, async (req, res) => {
+    const dbUser = requireDbUser(req, res);
+    if (!dbUser) return;
+
+    try {
+        const result = await reopenStudioDay({
+            body: req.body,
+            broadcastUpdate,
+        });
+        res.status(result.status).json(result.body);
+    } catch (err) {
+        console.error('An error occurred while reopening a studio day:', err);
+        res.status(500).json({ error: 'An internal server error occurred.' });
+    }
+});
+
+/**
  * @route GET /api/timetable
- * @description Получает список дат текущего месяца, в которые есть бронирования.
+ * @description Даты месяца с бронями (`result`) и закрытые дни (`closed`).
+ * Пустой закрытый день есть только во втором списке.
  * Используется для подсветки дат в календаре.
  * @access Public, если STEALTH_MODE выключен. Иначе только пользователь из users (JWT или init data).
  * @param {string} req.query.date - Дата (DD/MM/YYYY) для определения месяца.
@@ -605,7 +500,7 @@ app.get('/api/timetable', calendarAccess, async (req, res) => {
 
 /**
  * @route GET /api/hours
- * @description Получает список забронированных часов на конкретную дату.
+ * @description Слоты дня и флаг закрытия. Закрытие не зависит от того, есть ли брони.
  * @access Public при выключенном стелсе (опциональный Bearer JWT: PII только для role !== guest).
  * В стелсе — только пользователь из users.
  * @param {string} req.query.date - Дата (DD/MM/YYYY).

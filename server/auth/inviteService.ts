@@ -19,6 +19,9 @@ const activeInviteFilter = (code: string): FilterQuery<InviteCodeDoc> => ({
  * @returns {Promise<InviteCodeDocument|null>}
  */
 const findValidInvite = async (code: string): Promise<InviteCodeDocument | null> => {
+    if (typeof code !== 'string' || !code.trim()) {
+        return null;
+    }
     return InviteCode.findOne({
         ...activeInviteFilter(code),
         $or: [
@@ -35,6 +38,9 @@ const findValidInvite = async (code: string): Promise<InviteCodeDocument | null>
  * @returns {Promise<InviteCodeDocument|null>} Документ или null, если код уже нельзя применить.
  */
 const consumeInvite = async (code: string, usedBy: import('mongoose').Types.ObjectId): Promise<InviteCodeDocument | null> => {
+    if (typeof code !== 'string' || !code.trim()) {
+        return null;
+    }
     const now = new Date();
     const once = await InviteCode.findOneAndUpdate(
         {
@@ -65,12 +71,28 @@ const consumeInvite = async (code: string, usedBy: import('mongoose').Types.Obje
 };
 
 /**
+ * Списан ли одноразовый инвайт именно на этого пользователя.
+ * @param {string} code
+ * @param {import('mongoose').Types.ObjectId} userId
+ * @returns {Promise<boolean>}
+ */
+const isInviteUsedBy = async (code: string, userId: import('mongoose').Types.ObjectId): Promise<boolean> => {
+    if (typeof code !== 'string') {
+        return false;
+    }
+    return (await InviteCode.exists({ code, usedBy: userId })) !== null;
+};
+
+/**
  * Закрывает инвайт: новые применения перестают проходить сразу.
  * Повторный вызов для уже закрытого кода возвращает тот же документ.
  * @param {string} code
  * @returns {Promise<InviteCodeDocument|null>}
  */
 const revokeInvite = async (code: string): Promise<InviteCodeDocument | null> => {
+    if (typeof code !== 'string' || !code.trim()) {
+        return null;
+    }
     const existing = await InviteCode.findOne({ code });
     if (!existing) {
         return null;
@@ -144,6 +166,7 @@ const listInviteHistory = async (): Promise<{ live: InviteHistoryItem[]; history
 export {
     findValidInvite,
     consumeInvite,
+    isInviteUsedBy,
     revokeInvite,
     listInviteHistory,
     isLiveInvite,

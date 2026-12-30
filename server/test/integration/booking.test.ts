@@ -10,13 +10,14 @@ import {
     createTestApp,
     seedUser,
     authHeader,
+    type TestApp,
 } from '../helpers/testApp';
 
 /**
  * Интеграционные тесты бронирования: атомарность одного часа.
  */
 describe('booking integration', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -58,7 +59,7 @@ describe('booking integration', () => {
         expect(docs).toHaveLength(1);
         const slotsAt1400 = docs[0].hours.filter((h) => h.hour === '14:00');
         expect(slotsAt1400).toHaveLength(1);
-        expect(String(slotsAt1400[0].userId)).toBe(String(winner.body.hours.find((h) => h.hour === '14:00').userId));
+        expect(String(slotsAt1400[0].userId)).toBe(String(winner.body.hours.find((h: { hour: string; userId: string }) => h.hour === '14:00').userId));
     });
 
     it('books without a band name', async () => {
@@ -459,5 +460,37 @@ describe('booking integration', () => {
         expect(month.body.result).toContain('01/06/2030');
         expect(month.body.result).not.toContain('31/05/2030');
         expect(month.body.result).not.toContain('02/06/2030');
+    });
+
+    it('publishes booking_cancel and notifies admins with merged hour range', async () => {
+        const broadcastUpdate = vi.fn();
+        const notifyAdmins = vi.fn(async (_message: string) => {});
+        const booking = createBooking({ broadcastUpdate, notifyAdmins });
+        const user = await seedUser({ role: 'user', username: 'cancel_range' });
+        const date = '26/06/2030';
+
+        expect((await booking.book({
+            dbUser: user,
+            date,
+            hours: ['14:00', '15:00'],
+            rehearsalType: 'rehearsal',
+        })).status).toBe(201);
+        broadcastUpdate.mockClear();
+        notifyAdmins.mockClear();
+
+        const canceled = await booking.cancel({
+            dbUser: user,
+            date,
+            hours: ['14:00', '15:00'],
+        });
+        expect(canceled.status).toBe(200);
+        expect(broadcastUpdate).toHaveBeenCalledWith('booking_cancel', {
+            date,
+            hours: [],
+        });
+
+        await canceled.afterResponse?.();
+        expect(notifyAdmins).toHaveBeenCalledTimes(1);
+        expect(notifyAdmins.mock.calls[0][0]).toContain('14:00 - 16:00');
     });
 });

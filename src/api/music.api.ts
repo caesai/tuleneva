@@ -1,6 +1,9 @@
 /**
- * @file Каталог музыки, публикация и статистика прослушиваний.
- * Черновики и сводку пишет и читает только super_admin. События /music шлёт страница сама.
+ * @file Каталог музыки, публикация и статистика прослушиваний и скачиваний.
+ * Черновики и сводку пишет и читает admin и super_admin. События /music шлёт страница сама.
+ * Крупный кадр страницы — /display, список — /thumb, шаринг и полный файл — /cover и og.jpg.
+ * Скачивание записи — /tracks/:id/download: сервер вписывает ID3 и отдаёт вложение.
+ * Скачивание альбома — /collections/:id/download: ZIP с теми же тегами.
  */
 import type {
     IMusicCatalog,
@@ -8,7 +11,18 @@ import type {
     IMusicStats,
     IMusicTrack,
     TMusicCollectionType,
+    TMusicStatsPeriod,
 } from '@/types/music.types.ts';
+import {
+    COVER_PAGE_FALLBACK_WIDTH,
+    type CoverPageWidth,
+} from '../../shared/coverPage.ts';
+import {
+    albumDownloadSearch,
+    trackDownloadSearch,
+    type AlbumDownloadQuery,
+    type TrackDownloadQuery,
+} from '../../shared/musicDownload.ts';
 
 /**
  * Заголовок Authorization без Content-Type, чтобы браузер сам выставил multipart.
@@ -33,11 +47,27 @@ export const fetchPublishedTracks = async (): Promise<IMusicTrack[]> => {
 };
 
 /**
- * Сводка прослушиваний. Только супер-админ.
- * @returns Счётчики за 7 дней и за всё время
+ * Сводка прослушиваний и скачиваний за период. admin и super_admin.
+ * Без периода сервер берёт семь календарных суток Москвы.
+ * @param query Период и, для месяца, YYYY-MM
+ * @returns Счётчики, шкала и строки записей
  */
-export const fetchMusicStats = async (): Promise<IMusicStats> => {
-    const response = await fetch('/api/music/admin/stats', { headers: authOnly() });
+export const fetchMusicStats = async (query: {
+    period?: TMusicStatsPeriod;
+    month?: string;
+} = {}): Promise<IMusicStats> => {
+    const params = new URLSearchParams();
+    if (query.period) {
+        params.set('period', query.period);
+    }
+    if (query.month) {
+        params.set('month', query.month);
+    }
+    const search = params.toString();
+    const response = await fetch(
+        `/api/music/admin/stats${search ? `?${search}` : ''}`,
+        { headers: authOnly() },
+    );
     if (!response.ok) {
         const error = new Error('Не удалось загрузить статистику.') as Error & { status?: number };
         error.status = response.status;
@@ -48,7 +78,7 @@ export const fetchMusicStats = async (): Promise<IMusicStats> => {
 
 /**
  * Все записи студии, включая черновики.
- * @returns Список для супер-админа
+ * @returns Список для admin и super_admin
  */
 export const fetchManageTracks = async (): Promise<IMusicTrack[]> => {
     const response = await fetch('/api/music/admin/tracks', { headers: authOnly() });
@@ -83,6 +113,28 @@ export const trackAudioUrl = (id: string, version?: number | null): string => (
 );
 
 /**
+ * URL скачивания MP3 с ID3. `v` и `m` меняются вместе с байтами и текстом.
+ * Сервер всё равно не кэширует ответ и читает свежие поля из базы.
+ * @param track Карточка и, если страница знает, альбом или подборка-запас обложки
+ * @returns Путь
+ */
+export const trackDownloadUrl = (
+    track: TrackDownloadQuery & { id: string },
+): string => (
+    `/api/music/tracks/${encodeURIComponent(track.id)}/download?${trackDownloadSearch(track)}`
+);
+
+/**
+ * URL ZIP опубликованного альбома. `c` и `m` меняются вместе с обложкой и составом,
+ * чтобы браузер не взял старый файл. Сервер query не читает и не кэширует ответ.
+ * @param album Карточка альбома и её записи
+ * @returns Путь
+ */
+export const collectionDownloadUrl = (album: AlbumDownloadQuery & { id: string }): string => (
+    `/api/music/collections/${encodeURIComponent(album.id)}/download?${albumDownloadSearch(album)}`
+);
+
+/**
  * URL обложки записи.
  * @param id Идентификатор записи
  * @param version coverVersion. Нет поля — 0
@@ -93,6 +145,16 @@ export const trackCoverUrl = (id: string, version?: number | null): string => (
 );
 
 /**
+ * Квадрат обложки записи для строки списка. Не качает полный кадр.
+ * @param id Идентификатор записи
+ * @param version coverVersion. Нет поля — 0
+ * @returns Путь с версией байтов
+ */
+export const trackCoverThumbUrl = (id: string, version?: number | null): string => (
+    `/api/music/tracks/${id}/thumb?${mediaVersionQuery(version)}`
+);
+
+/**
  * Обложка альбома или плейлиста.
  * @param id Идентификатор подборки
  * @param version coverVersion. Нет поля — 0
@@ -100,6 +162,46 @@ export const trackCoverUrl = (id: string, version?: number | null): string => (
  */
 export const collectionCoverUrl = (id: string, version?: number | null): string => (
     `/api/music/collections/${id}/cover?${mediaVersionQuery(version)}`
+);
+
+/**
+ * Квадрат обложки альбома или плейлиста для строки списка.
+ * @param id Идентификатор подборки
+ * @param version coverVersion. Нет поля — 0
+ * @returns Путь с версией байтов
+ */
+export const collectionCoverThumbUrl = (id: string, version?: number | null): string => (
+    `/api/music/collections/${id}/thumb?${mediaVersionQuery(version)}`
+);
+
+/**
+ * Лёгкий WebP записи для плеера, когда кадр не совпал с героем.
+ * @param id Идентификатор записи
+ * @param version coverVersion. Нет поля — 0
+ * @param width 960 или 1200. Нет ширины — 960
+ * @returns Путь с версией байтов и шириной
+ */
+export const trackCoverDisplayUrl = (
+    id: string,
+    version?: number | null,
+    width: CoverPageWidth = COVER_PAGE_FALLBACK_WIDTH,
+): string => (
+    `/api/music/tracks/${id}/display?${mediaVersionQuery(version)}&w=${width}`
+);
+
+/**
+ * Лёгкий WebP альбома или плейлиста для крупного кадра на странице.
+ * @param id Идентификатор подборки
+ * @param version coverVersion. Нет поля — 0
+ * @param width 960 или 1200. Нет ширины — 960
+ * @returns Путь с версией байтов и шириной
+ */
+export const collectionCoverDisplayUrl = (
+    id: string,
+    version?: number | null,
+    width: CoverPageWidth = COVER_PAGE_FALLBACK_WIDTH,
+): string => (
+    `/api/music/collections/${id}/display?${mediaVersionQuery(version)}&w=${width}`
 );
 
 /**
@@ -116,11 +218,11 @@ export const fetchMusicCatalog = async (): Promise<IMusicCatalog> => {
 
 /**
  * Одна опубликованная запись. 404 — её нет или она ещё черновик.
- * @param id Идентификатор
+ * @param idOrSlug ObjectId или публичный slug
  * @returns Запись или null
  */
-export const fetchPublishedTrack = async (id: string): Promise<IMusicTrack | null> => {
-    const response = await fetch(`/api/music/tracks/${id}`);
+export const fetchPublishedTrack = async (idOrSlug: string): Promise<IMusicTrack | null> => {
+    const response = await fetch(`/api/music/tracks/${encodeURIComponent(idOrSlug)}`);
     if (response.status === 404) {
         return null;
     }
@@ -133,11 +235,16 @@ export const fetchPublishedTrack = async (id: string): Promise<IMusicTrack | nul
 
 /**
  * Опубликованная подборка и записи по порядку. Черновик для гостя — ошибка 404.
- * @param id Идентификатор
+ * @param idOrSlug ObjectId или публичный slug
+ * @param type Для slug: album или playlist, чтобы не перепутать одинаковые имена
  * @returns Подборка
  */
-export const fetchCollection = async (id: string): Promise<IMusicCollection> => {
-    const response = await fetch(`/api/music/collections/${id}`);
+export const fetchCollection = async (
+    idOrSlug: string,
+    type?: 'album' | 'playlist',
+): Promise<IMusicCollection> => {
+    const query = type ? `?type=${type}` : '';
+    const response = await fetch(`/api/music/collections/${encodeURIComponent(idOrSlug)}${query}`);
     if (response.status === 404) {
         throw new Error('Подборка не найдена или ещё не опубликована.');
     }
@@ -254,7 +361,7 @@ export const unpublishMusicTrack = async (id: string): Promise<IMusicTrack> => {
  */
 /**
  * Все подборки, включая черновики.
- * @returns Список для супер-админа
+ * @returns Список для admin и super_admin
  */
 export const fetchManageCollections = async (): Promise<IMusicCollection[]> => {
     const response = await fetch('/api/music/admin/collections', { headers: authOnly() });

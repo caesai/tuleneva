@@ -7,7 +7,8 @@
     --radius: 12px;
     background: #fff;
     color: var(--ink);
-    min-height: 100vh;
+    /* 100vh на iOS выше видимого экрана, шапка оказывается над обложкой. */
+    min-height: var(--tg-viewport-stable-height, 100dvh);
 }
 
 .page {
@@ -261,6 +262,11 @@
     display: block;
 }
 
+.rowActions {
+    display: flex;
+    align-items: center;
+}
+
 .share,
 .shareButton {
     display: grid;
@@ -297,7 +303,7 @@
         grid-template-columns: 1fr auto;
     }
 
-    .share {
+    .rowActions {
         grid-column: 2;
     }
 }

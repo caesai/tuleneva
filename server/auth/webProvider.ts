@@ -20,13 +20,22 @@ const parseWebProfile = (web: any = {}) => {
 };
 
 /**
+ * Имя нового web-пользователя.
+ * Заявленный email сюда не входит: владение почтой ещё не доказано.
+ */
+interface WebUserName {
+    firstName: string;
+    lastName: string | null;
+}
+
+/**
  * Создаёт нового web-пользователя с уникальным UUID-identity.
  * Заявленный email не используется как ключ входа и не помечается verified.
- * @param {{ firstName: string, lastName: string|null }} profile
- * @param {{ role?: string }} [options]
- * @returns {Promise<import('mongoose').Document>}
+ * @param profile Имя и фамилия
+ * @param options Начальная роль. По умолчанию guest
+ * @returns Сохранённый документ User
  */
-const createWebUser = async (profile, options: any = {}) => {
+const createWebUser = async (profile: WebUserName, options: { role?: string } = {}) => {
     const identity = {
         provider: 'web',
         providerUserId: crypto.randomUUID(),

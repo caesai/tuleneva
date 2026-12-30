@@ -1,9 +1,23 @@
 import nodemailer from 'nodemailer';
 
 /**
+ * Письмо, которое SMTP-транспорт умеет отправить.
+ */
+interface OutgoingMail {
+    /** Адрес получателя. */
+    to: string;
+    /** Тема. */
+    subject: string;
+    /** Текст без разметки. */
+    text: string;
+    /** HTML-версия. Если её нет, уходит text. */
+    html?: string;
+}
+
+/**
  * Создаёт функцию отправки писем через SMTP из env.
  * Без SMTP_HOST возвращает null (отправка недоступна).
- * @returns {((options: { to: string, subject: string, text: string, html?: string }) => Promise<void>)|null}
+ * @returns Транспорт или null, если SMTP не настроен
  */
 const createSmtpSendMail = () => {
     const host = process.env.SMTP_HOST;
@@ -25,10 +39,10 @@ const createSmtpSendMail = () => {
 
     /**
      * Отправляет письмо.
-     * @param {{ to: string, subject: string, text: string, html?: string }} options
-     * @returns {Promise<void>}
+     * @param options Получатель, тема и тело
+     * @returns Promise завершения SMTP-отправки
      */
-    return async ({ to, subject, text, html }) => {
+    return async ({ to, subject, text, html }: OutgoingMail) => {
         await transporter.sendMail({
             from,
             to,

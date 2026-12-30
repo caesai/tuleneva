@@ -31,7 +31,10 @@ const RATE_LIMIT_PRESETS = {
     inviteUse: { max: 40, message: 'Too many invite attempts' },
     book: { max: 30, message: 'Too many booking requests' },
     cancel: { max: 30, message: 'Too many cancellation requests' },
+    closedDay: { max: 30, message: 'Too many studio day updates' },
     musicEvents: { max: 60, message: 'Слишком много событий. Подождите немного.' },
+    albumDownload: { max: 6, message: 'Слишком много архивов. Подождите немного.' },
+    contact: { max: 5, message: 'Слишком много сообщений. Подождите немного.' },
 } as const;
 
 /** Имя пресета из {@link RATE_LIMIT_PRESETS}. */

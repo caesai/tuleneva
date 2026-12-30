@@ -1,0 +1,38 @@
+/**
+ * @file Полоса брони у нижнего края колонки расписания, не в конце списка часов.
+ * Высота без нижнего отступа — 61px, как padding у .hoursScroll в расписании.
+ */
+.dock {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 2;
+    box-sizing: border-box;
+    padding: 8px 0 calc(8px + var(--schedule-bottom-inset, 0px));
+    background: #fff;
+    border-top: 1px solid #e6e6e6;
+}
+
+.confirm,
+.cancel {
+    box-sizing: border-box;
+    width: 100%;
+    height: 44px;
+    padding: 0 20px;
+    border-radius: 8px;
+    cursor: pointer;
+    font-weight: bold;
+}
+
+.confirm {
+    border: none;
+    background-color: #111;
+    color: #fff;
+}
+
+.cancel {
+    background-color: #fff;
+    color: #8f2d2d;
+    border: 1px solid #8f2d2d;
+}

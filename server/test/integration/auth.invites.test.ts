@@ -10,11 +10,12 @@ import {
     seedUser,
     authHeader,
     BOT_TOKEN,
+    type TestApp,
 } from '../helpers/testApp';
 import { buildInitData } from '../fixtures/buildInitData';
 
 describe('invite integration', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();
@@ -261,5 +262,106 @@ describe('invite integration', () => {
         });
         expect(created).toHaveLength(1);
         expect(created[0].role).toBe('user');
+    });
+
+    it('rejects non-string invite code (operator object)', async () => {
+        const admin = await seedUser({ role: 'admin' });
+        await InviteCode.create({
+            code: 'real-secret-code',
+            createdBy: admin._id,
+            expiresAt: new Date(Date.now() + 60_000),
+            allowedProviders: ['web'],
+            initialRole: 'user',
+        });
+
+        const res = await request(app)
+            .post('/api/auth/invite/use')
+            .send({
+                code: { $ne: null },
+                provider: 'web',
+                web: { firstName: 'Mallory' },
+            });
+
+        expect(res.status).toBe(400);
+        expect(res.body.token).toBeUndefined();
+    });
+
+    it('parallel invite use by existing guest keeps the account and promotes once', async () => {
+        const admin = await seedUser({ role: 'admin' });
+        const guest = await seedUser({
+            role: 'guest',
+            telegram_id: 700001,
+            identities: [{ provider: 'telegram', providerUserId: '700001' }],
+        });
+        await InviteCode.create({
+            code: 'guest-double-submit',
+            createdBy: admin._id,
+            expiresAt: new Date(Date.now() + 60_000),
+            allowedProviders: ['telegram'],
+            initialRole: 'user',
+        });
+
+        const initData = buildInitData(
+            { id: 700001, first_name: 'Guest', username: 'guest_race' },
+            BOT_TOKEN,
+        );
+        const send = () => request(app)
+            .post('/api/auth/invite/use')
+            .send({
+                code: 'guest-double-submit',
+                provider: 'telegram',
+                telegram: { user: initData },
+            });
+
+        const [resA, resB] = await Promise.all([send(), send()]);
+        expect([resA.status, resB.status].sort()).toEqual([201, 400]);
+
+        const reloaded = await User.findById(guest._id);
+        expect(reloaded).toBeTruthy();
+        expect(reloaded?.role).toBe('user');
+    });
+
+    it('parallel invite use by the same new telegram user keeps the account', async () => {
+        const admin = await seedUser({ role: 'admin' });
+        await InviteCode.create({
+            code: 'new-double-submit',
+            createdBy: admin._id,
+            expiresAt: new Date(Date.now() + 60_000),
+            allowedProviders: ['telegram'],
+            initialRole: 'user',
+        });
+        const initData = buildInitData(
+            { id: 700002, first_name: 'New', username: 'new_race' },
+            BOT_TOKEN,
+        );
+        const send = () => request(app)
+            .post('/api/auth/invite/use')
+            .send({
+                code: 'new-double-submit',
+                provider: 'telegram',
+                telegram: { user: initData },
+            });
+
+        const [resA, resB] = await Promise.all([send(), send()]);
+        expect([resA.status, resB.status].sort()).toEqual([201, 400]);
+
+        const users = await User.find({ telegram_id: 700002 });
+        expect(users).toHaveLength(1);
+        expect(users[0].role).toBe('user');
+    });
+
+    it('denies invite generate and history for non-admin', async () => {
+        const user = await seedUser({ role: 'user', first_name: 'Plain' });
+
+        const gen = await request(app)
+            .post('/api/auth/invite/generate')
+            .set(authHeader(user))
+            .send({ allowedProviders: ['web'] });
+        expect(gen.status).toBe(403);
+
+        const hist = await request(app)
+            .get('/api/auth/invite/history')
+            .set(authHeader(user));
+        expect(hist.status).toBe(403);
     });
 });

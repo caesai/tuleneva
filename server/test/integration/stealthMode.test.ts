@@ -13,13 +13,14 @@ import {
     createTestApp,
     disconnectTestDb,
     seedUser,
+    type TestApp,
 } from '../helpers/testApp';
 
 const outsider = { id: 900001, first_name: 'Out', username: 'outsider' };
 const listedTelegramId = 900002;
 
 describe('stealth mode calendar', () => {
-    let app;
+    let app: TestApp;
 
     beforeAll(async () => {
         await connectTestDb();

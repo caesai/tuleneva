@@ -1,9 +1,18 @@
 import crypto from 'crypto';
 
 /**
- * Builds valid Telegram Mini App init data string with HMAC hash.
+ * Собирает init data Telegram Mini App с валидным HMAC.
+ * Пустой объект нужен тесту, где в payload нет id.
+ * @param user Поля пользователя, которые кладутся в параметр `user`
+ * @param botToken Токен бота для подписи
+ * @param authDate Метка auth_date. По умолчанию сейчас
+ * @returns Query-строка init data
  */
-const buildInitData = (user, botToken, authDate = Math.floor(Date.now() / 1000)) => {
+const buildInitData = (
+    user: object,
+    botToken: string,
+    authDate = Math.floor(Date.now() / 1000),
+) => {
     const params = new URLSearchParams();
     params.set('user', JSON.stringify(user));
     params.set('auth_date', String(authDate));

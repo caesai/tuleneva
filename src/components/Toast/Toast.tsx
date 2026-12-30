@@ -27,6 +27,7 @@ const getIcon = (type: ToastType): string => {
 
 /**
  * Отдельный toast-элемент с автоматическим скрытием.
+ * Ошибка объявляется как alert, остальные типы — как status.
  */
 const ToastItem: React.FC<ToastItemProps> = ({ toast, onRemove }) => {
     const [isHiding, setIsHiding] = useState(false);
@@ -52,11 +53,17 @@ const ToastItem: React.FC<ToastItemProps> = ({ toast, onRemove }) => {
         setTimeout(() => onRemove(toast.id), 300);
     };
 
+    const liveRole = toast.type === 'error' ? 'alert' : 'status';
+
     return (
-        <div className={`${css.toast} ${css[toast.type]} ${isHiding ? css.hiding : ''}`}>
+        <div
+            className={`${css.toast} ${css[toast.type]} ${isHiding ? css.hiding : ''}`}
+            role={liveRole}
+            aria-live={toast.type === 'error' ? 'assertive' : 'polite'}
+        >
             <span className={css.icon}>{getIcon(toast.type)}</span>
             <span className={css.message}>{toast.message}</span>
-            <button className={css.closeButton} onClick={handleClose}>
+            <button className={css.closeButton} onClick={handleClose} aria-label="Закрыть уведомление">
                 ×
             </button>
         </div>
@@ -70,12 +77,13 @@ interface ToastContainerProps {
 
 /**
  * Контейнер для отображения списка toast-уведомлений.
+ * `data-live-region` оставляет тосты доступными, пока открыт диалог.
  */
 export const ToastContainer: React.FC<ToastContainerProps> = ({ toasts, onRemove }) => {
     if (toasts.length === 0) return null;
 
     return (
-        <div className={css.toastContainer}>
+        <div className={css.toastContainer} data-live-region="">
             {toasts.map(toast => (
                 <ToastItem key={toast.id} toast={toast} onRemove={onRemove} />
             ))}
