@@ -63,7 +63,8 @@ describe('session integration', () => {
         const res = await request(app)
             .get('/api/auth/session')
             .set({ Authorization: `Bearer ${forged}` });
-        expect(res.status).toBe(403);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ valid: false });
     });
 
     it('rejects unsigned JWT (alg none)', async () => {
@@ -73,7 +74,8 @@ describe('session integration', () => {
         const res = await request(app)
             .get('/api/auth/session')
             .set({ Authorization: `Bearer ${unsigned}` });
-        expect(res.status).toBe(403);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ valid: false });
     });
 
     it('takes the role from the database, not from the token', async () => {
@@ -101,6 +103,7 @@ describe('session integration', () => {
         const res = await request(app)
             .get('/api/auth/session')
             .set({ Authorization: `Bearer ${expired}` });
-        expect(res.status).toBe(403);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ valid: false });
     });
 });
