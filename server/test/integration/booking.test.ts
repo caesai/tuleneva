@@ -461,4 +461,36 @@ describe('booking integration', () => {
         expect(month.body.result).not.toContain('31/05/2030');
         expect(month.body.result).not.toContain('02/06/2030');
     });
+
+    it('publishes booking_cancel and notifies admins with merged hour range', async () => {
+        const broadcastUpdate = vi.fn();
+        const notifyAdmins = vi.fn(async (_message: string) => {});
+        const booking = createBooking({ broadcastUpdate, notifyAdmins });
+        const user = await seedUser({ role: 'user', username: 'cancel_range' });
+        const date = '26/06/2030';
+
+        expect((await booking.book({
+            dbUser: user,
+            date,
+            hours: ['14:00', '15:00'],
+            rehearsalType: 'rehearsal',
+        })).status).toBe(201);
+        broadcastUpdate.mockClear();
+        notifyAdmins.mockClear();
+
+        const canceled = await booking.cancel({
+            dbUser: user,
+            date,
+            hours: ['14:00', '15:00'],
+        });
+        expect(canceled.status).toBe(200);
+        expect(broadcastUpdate).toHaveBeenCalledWith('booking_cancel', {
+            date,
+            hours: [],
+        });
+
+        await canceled.afterResponse?.();
+        expect(notifyAdmins).toHaveBeenCalledTimes(1);
+        expect(notifyAdmins.mock.calls[0][0]).toContain('14:00 - 16:00');
+    });
 });

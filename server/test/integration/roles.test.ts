@@ -2,6 +2,7 @@ import { describe, it, beforeAll, afterAll, beforeEach, expect } from 'vitest';
 import request from 'supertest';
 import moment from 'moment';
 import Rehearsal from '../../models/Rehearsal';
+import User from '../../models/User';
 import {
     connectTestDb,
     disconnectTestDb,
@@ -133,6 +134,18 @@ describe('role integration', () => {
             .set(authHeader(superAdmin));
 
         expect(res.status).toBe(200);
+        expect(await User.findById(guest._id)).toBeNull();
+    });
+
+    it('GET /api/users/:id/role-log returns 403 for regular user', async () => {
+        const user = await seedUser({ role: 'user' });
+        const target = await seedUser({ role: 'guest', first_name: 'Target' });
+
+        const res = await request(app)
+            .get(`/api/users/${target._id}/role-log`)
+            .set(authHeader(user));
+
+        expect(res.status).toBe(403);
     });
 
     it('regular user gets 403 Access denied on admin user routes', async () => {

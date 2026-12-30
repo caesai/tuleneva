@@ -341,5 +341,97 @@ describe('email auth integration', () => {
             .send({ email: 'resetme@example.com', password: 'newpassword99' });
         expect(newLogin.status).toBe(200);
         expect(newLogin.body.token).toBeTruthy();
+
+        const reuseReset = await request(app)
+            .post('/api/auth/providers/email/reset')
+            .send({ token: resetToken, password: 'anotherpassword' });
+        expect(reuseReset.status).toBe(400);
+    });
+
+    it('rejects wrong currentPassword on password change', async () => {
+        const user = await seedUser({
+            role: 'user',
+            telegram_id: 111031,
+            identities: [{ provider: 'telegram', providerUserId: '111031' }],
+        });
+
+        await request(app)
+            .post('/api/auth/providers/email/link')
+            .set(authHeader(user))
+            .send({ email: 'wrongcur@example.com', password: 'password12' });
+        await request(app)
+            .post('/api/auth/providers/email/confirm')
+            .send({ token: lastConfirmToken() });
+
+        const res = await request(app)
+            .post('/api/auth/providers/email/link')
+            .set(authHeader(user))
+            .send({
+                email: 'wrongcur@example.com',
+                password: 'password99',
+                currentPassword: 'wrong-password',
+            });
+        expect(res.status).toBe(400);
+    });
+
+    it('rejects expired confirm and reset tokens', async () => {
+        const user = await seedUser({
+            role: 'user',
+            telegram_id: 111032,
+            identities: [{ provider: 'telegram', providerUserId: '111032' }],
+        });
+
+        await request(app)
+            .post('/api/auth/providers/email/link')
+            .set(authHeader(user))
+            .send({ email: 'exp@example.com', password: 'password12' });
+        const confirmToken = lastConfirmToken();
+
+        await User.updateOne(
+            { _id: user._id },
+            { $set: { emailConfirmExpires: new Date(Date.now() - 1000) } },
+        );
+        const expiredConfirm = await request(app)
+            .post('/api/auth/providers/email/confirm')
+            .send({ token: confirmToken });
+        expect(expiredConfirm.status).toBe(400);
+
+        await User.updateOne(
+            { _id: user._id },
+            { $set: { emailConfirmExpires: new Date(Date.now() + 60_000) } },
+        );
+        expect((await request(app)
+            .post('/api/auth/providers/email/confirm')
+            .send({ token: confirmToken })).status).toBe(200);
+
+        await request(app)
+            .post('/api/auth/providers/email/forgot')
+            .send({ email: 'exp@example.com' });
+        const resetMail = sentMails[sentMails.length - 1];
+        const resetMatch = String(resetMail?.text || '').match(/passwordReset=([a-f0-9]+)/i);
+        expect(resetMatch).toBeTruthy();
+
+        await User.updateOne(
+            { _id: user._id },
+            { $set: { passwordResetExpires: new Date(Date.now() - 1000) } },
+        );
+        const expiredReset = await request(app)
+            .post('/api/auth/providers/email/reset')
+            .send({ token: resetMatch![1], password: 'newpassword99' });
+        expect(expiredReset.status).toBe(400);
+    });
+
+    it('returns 429 after too many failed email logins', async () => {
+        for (let i = 0; i < 10; i += 1) {
+            const res = await request(app)
+                .post('/api/auth/providers/email/login')
+                .send({ email: 'brute@example.com', password: 'wrongpassword' });
+            expect(res.status).toBe(401);
+        }
+
+        const blocked = await request(app)
+            .post('/api/auth/providers/email/login')
+            .send({ email: 'brute@example.com', password: 'wrongpassword' });
+        expect(blocked.status).toBe(429);
     });
 });

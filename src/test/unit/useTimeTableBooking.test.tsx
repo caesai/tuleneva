@@ -108,4 +108,37 @@ describe('useTimeTableBooking', () => {
         expect(fetchBookedHours).toHaveBeenCalledWith(date);
         expect(showToast).toHaveBeenCalledWith('Не удалось отменить бронирование.', 'error');
     });
+
+    it('clears selection, closes modal and reloads on successful booking', async () => {
+        vi.mocked(APIPostBookRehearsal).mockResolvedValue(jsonResponse(201, {
+            hours: [{ hour: '14:00', rehearsalType: 'rehearsal' }],
+        }));
+
+        const { result } = renderBooking(['14:00']);
+        await act(async () => {
+            await result.current.handleBooking();
+        });
+
+        expect(setSelectedHours).toHaveBeenCalledWith([]);
+        expect(fetchBookedHours).toHaveBeenCalledWith(date);
+        expect(refetch).toHaveBeenCalled();
+        expect(closeBookingModal).toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('Время успешно забронировано!', 'success');
+    });
+
+    it('clears cancel selection and reloads on successful cancel', async () => {
+        vi.mocked(APICancelBooking).mockResolvedValue(jsonResponse(200, {
+            canceledHours: ['14:00'],
+        }));
+
+        const { result } = renderBooking();
+        await act(async () => {
+            await result.current.handleCancel();
+        });
+
+        expect(setHoursToCancel).toHaveBeenCalledWith([]);
+        expect(fetchBookedHours).toHaveBeenCalledWith(date);
+        expect(refetch).toHaveBeenCalled();
+        expect(showToast).toHaveBeenCalledWith('Бронирование отменено.', 'success');
+    });
 });
