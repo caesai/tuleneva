@@ -69,7 +69,9 @@ describe('MiniPlayer', () => {
         expect(await screen.findByRole('region', { name: 'Мини-плеер' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Пауза: Ночь' })).toBeInTheDocument();
         expect(screen.getByRole('button', { name: 'Открыть плеер: Ночь' })).toBeInTheDocument();
-        expect(screen.getByText('Север')).toBeInTheDocument();
+        const bar = screen.getByRole('region', { name: 'Мини-плеер' });
+        expect(bar).toHaveTextContent('Ночь');
+        expect(bar).toHaveTextContent('Север');
     });
 
     it('пауза и следующая запись идут через общий плеер', async () => {
@@ -132,6 +134,9 @@ describe('MiniPlayer', () => {
         expect(miniCss).toMatch(/position:\s*fixed/);
         expect(miniCss).toMatch(/@media \(min-width:\s*600px\)/);
         expect(miniCss).toMatch(/\.volume\s*\{[^}]*display:\s*none/s);
+        expect(miniCss).toMatch(/\.meta\s*\{[^}]*flex:\s*1 1 auto/s);
+        expect(miniCss).toMatch(/\.title,\s*\.credits\s*\{[^}]*display:\s*block/s);
+        expect(miniCss).toMatch(/\.openInner\s*\{[^}]*display:\s*flex/s);
     });
 });
 

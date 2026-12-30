@@ -119,23 +119,26 @@ export const MiniPlayer: React.FC = () => {
                     onClick={openFullPlayer}
                     aria-label={`Открыть плеер: ${current.title}`}
                 >
-                    {thumb ? (
-                        <FadeImg
-                            className={css.thumb}
-                            src={thumb}
-                            alt=""
-                            onError={() => setThumbFailed(true)}
-                        />
-                    ) : (
-                        <span className={css.thumbEmpty} aria-hidden="true">
-                            <MusicNoteIcon className={css.thumbIcon} />
-                        </span>
-                    )}
-                    <span className={css.meta}>
-                        <span className={css.title}>{current.title}</span>
-                        {isPlaceholderCredit(current.credits) ? null : (
-                            <span className={css.credits}>{current.credits}</span>
+                    {/* Flex на самой кнопке в WebKit сжимает колонку названия до нуля. */}
+                    <span className={css.openInner}>
+                        {thumb ? (
+                            <FadeImg
+                                className={css.thumb}
+                                src={thumb}
+                                alt=""
+                                onError={() => setThumbFailed(true)}
+                            />
+                        ) : (
+                            <span className={css.thumbEmpty} aria-hidden="true">
+                                <MusicNoteIcon className={css.thumbIcon} />
+                            </span>
                         )}
+                        <span className={css.meta}>
+                            <span className={css.title}>{current.title}</span>
+                            {isPlaceholderCredit(current.credits) ? null : (
+                                <span className={css.credits}>{current.credits}</span>
+                            )}
+                        </span>
                     </span>
                 </button>
                 <button

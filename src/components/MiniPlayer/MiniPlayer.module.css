@@ -29,11 +29,9 @@
 }
 
 .open {
-    display: flex;
-    align-items: center;
-    gap: 8px;
+    display: block;
     min-width: 0;
-    flex: 1;
+    flex: 1 1 auto;
     padding: 4px 2px;
     border: none;
     background: transparent;
@@ -41,6 +39,14 @@
     text-align: left;
     cursor: pointer;
     font: inherit;
+}
+
+.openInner {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    width: 100%;
 }
 
 .thumb,
@@ -70,15 +76,19 @@
 
 .meta {
     display: flex;
+    flex: 1 1 auto;
     flex-direction: column;
     min-width: 0;
+    overflow: hidden;
 }
 
 .title,
 .credits {
+    display: block;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    max-width: 100%;
 }
 
 .title {
