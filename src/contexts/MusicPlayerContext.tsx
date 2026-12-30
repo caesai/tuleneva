@@ -1,8 +1,9 @@
 /**
- * @file Один `<audio>` на все публичные страницы /music.
+ * @file Один `<audio>` на публичные страницы /music и библиотеку /admin/music.
  * Очередь, позиция и статистика живут здесь: уход со страницы альбома звук не рвёт.
  * События play_start и play_complete пишутся так же, как раньше в TrackPlayer:
  * старт один раз на запись, дослушивание по порогу или концу, без повтора при паузе.
+ * Предпросмотр админки не передаёт trackId — публичный счётчик его не видит.
  */
 import React, {
     useCallback,
@@ -47,6 +48,24 @@ const isPlayAbort = (err: unknown): boolean => (
 const audioHasSrc = (audio: HTMLAudioElement, src: string): boolean => {
     const loaded = audio.getAttribute('src') || audio.src;
     return Boolean(loaded) && (loaded === src || loaded.endsWith(src) || audio.src.endsWith(src));
+};
+
+/**
+ * Снимает blob: адреса черновика, которых нет в новой очереди.
+ * @param previous Прошлая очередь
+ * @param next Новая очередь
+ */
+const revokeDroppedBlobs = (previous: MusicQueueItem[], next: MusicQueueItem[]): void => {
+    const keep = new Set(
+        next.flatMap((item) => [item.src, item.coverUrl, item.thumbUrl].filter(Boolean) as string[]),
+    );
+    for (const item of previous) {
+        for (const url of [item.src, item.coverUrl, item.thumbUrl]) {
+            if (url?.startsWith('blob:') && !keep.has(url)) {
+                URL.revokeObjectURL(url);
+            }
+        }
+    }
 };
 
 /**
@@ -150,6 +169,7 @@ export const MusicPlayerProvider: React.FC<MusicPlayerProviderProps> = ({ childr
         const safeIndex = tracks.length === 0
             ? -1
             : Math.min(Math.max(0, startIndex), tracks.length - 1);
+        revokeDroppedBlobs(queueRef.current, tracks);
         queueRef.current = tracks;
         indexRef.current = safeIndex;
         setQueue(tracks);
@@ -312,6 +332,7 @@ export const MusicPlayerProvider: React.FC<MusicPlayerProviderProps> = ({ childr
             audio.pause();
             audio.removeAttribute('src');
         }
+        revokeDroppedBlobs(queueRef.current, []);
         queueRef.current = [];
         indexRef.current = -1;
         startedRef.current = false;

@@ -19,6 +19,14 @@
     min-width: 0;
 }
 
+.bodyWithMini {
+    padding-bottom: calc(
+        112px
+        + max(env(safe-area-inset-bottom, 0px), var(--tg-viewport-safe-area-inset-bottom, 0px))
+        + var(--tg-viewport-content-safe-area-inset-bottom, 0px)
+    );
+}
+
 .addButton {
     display: inline-flex;
     align-items: center;

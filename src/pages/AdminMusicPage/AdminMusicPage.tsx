@@ -1,5 +1,7 @@
 /**
  * @file Библиотека музыки админа: треки, альбомы и плейлисты отдельными списками.
+ * Предпросмотр идёт в общий плеер и мини-полосу: список можно листать и менять вкладку.
+ * Черновик качается с JWT. Публичные play_start и play_complete админский жест не пишет.
  * Сводка прослушиваний живёт на /admin/stats. Сервер пускает admin и super_admin.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
@@ -16,7 +18,6 @@ import {
     publishMusicTrack,
     trackAudioUrl,
     trackCoverThumbUrl,
-    trackCoverUrl,
     unpublishCollection,
     unpublishMusicTrack,
 } from '@/api/music.api.ts';
@@ -34,13 +35,14 @@ import {
     TrashIcon,
     UnpublishIcon,
 } from '@/components/Icons/Icons.tsx';
-import { TrackPlayer } from '@/components/TrackPlayer/TrackPlayer.tsx';
 import { ModalPopup } from '@/components/ModalPopup/ModalPopup.tsx';
 import { FadeImg } from '@/components/Skeleton/FadeImg.tsx';
 import { Bone } from '@/components/Skeleton/Bone.tsx';
 import { LibrarySkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { useAuth } from '@/hooks/useAuth.ts';
+import { useMusicPlayer } from '@/hooks/useMusicPlayer.ts';
+import type { MusicQueueItem } from '@/music/musicQueue.ts';
 import type { IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
 import { loadDraftCoverThumb, peekDraftCoverThumb } from '@/pages/AdminMusicPage/draftCoverThumb.ts';
 import css from './AdminMusicPage.module.css';
@@ -56,6 +58,30 @@ interface PlayerSource {
     coverUrl: string | null;
     revoke?: boolean;
 }
+
+/**
+ * Карточка очереди админки. listen без trackId: предпросмотр не идёт в публичный счётчик.
+ * @param track Запись библиотеки
+ * @param src Адрес файла, у черновика blob:
+ * @param thumbUrl Миниатюра или null
+ * @returns Элемент очереди
+ */
+const toAdminQueueItem = (
+    track: IMusicTrack,
+    src: string,
+    thumbUrl: string | null,
+): MusicQueueItem => ({
+    id: track.id,
+    slug: track.slug ?? null,
+    title: track.title,
+    credits: track.credits,
+    description: track.description,
+    coverUrl: thumbUrl,
+    thumbUrl,
+    src,
+    listen: {},
+    revokeSrc: track.status !== 'published',
+});
 
 interface PendingAction {
     kind: 'track' | 'collection';
@@ -174,6 +200,7 @@ const StatusMark: React.FC<{ published: boolean }> = ({ published }) => (
  */
 export const AdminMusicPage: React.FC = () => {
     const { capabilities, isLoading, authStatus } = useAuth();
+    const musicPlayer = useMusicPlayer();
     const [tracks, setTracks] = useState<IMusicTrack[]>([]);
     const [collections, setCollections] = useState<IMusicCollection[]>([]);
     const [loading, setLoading] = useState(true);
@@ -184,10 +211,9 @@ export const AdminMusicPage: React.FC = () => {
     const [sheet, setSheet] = useState<SheetKind | null>(null);
     const [editingTrackId, setEditingTrackId] = useState<string | null>(null);
     const [editingCollectionId, setEditingCollectionId] = useState<string | null>(null);
-    const [player, setPlayer] = useState<PlayerSource | null>(null);
-    const [playRequest, setPlayRequest] = useState(0);
     const [pending, setPending] = useState<PendingAction | null>(null);
     const errorRef = useRef<HTMLParagraphElement>(null);
+    const blobCache = useRef(new Map<string, string>());
 
     const load = useCallback(async () => {
         setLoading(true);
@@ -243,12 +269,6 @@ export const AdminMusicPage: React.FC = () => {
         }
     }, [error]);
 
-    useEffect(() => () => {
-        if (player?.revoke) {
-            URL.revokeObjectURL(player.src);
-        }
-    }, [player]);
-
     const albums = collections.filter((collection) => collection.type === 'album');
     const playlists = collections.filter((collection) => collection.type === 'playlist');
     const editingTrack = tracks.find((track) => track.id === editingTrackId) ?? null;
@@ -285,30 +305,54 @@ export const AdminMusicPage: React.FC = () => {
      */
     const listen = async (track: IMusicTrack) => {
         setError(null);
+        if (musicPlayer.current?.id === track.id) {
+            musicPlayer.toggle();
+            return;
+        }
         try {
-            if (track.status === 'published') {
-                setPlayer({
-                    src: trackAudioUrl(track.id, track.audioVersion),
-                    title: track.title,
-                    credits: track.credits,
-                    description: track.description,
-                    coverUrl: track.hasCover ? trackCoverUrl(track.id, track.coverVersion) : null,
-                });
-            } else {
-                const src = await fetchTrackBlob(trackAudioUrl(track.id, track.audioVersion));
-                setPlayer({
-                    src,
-                    title: track.title,
-                    credits: track.credits,
-                    description: track.description,
-                    coverUrl: null,
-                    revoke: true,
-                });
-            }
-            setPlayRequest((value) => value + 1);
+            const items = await Promise.all(tracks.map(async (item) => {
+                const published = item.status === 'published';
+                const cacheKey = `${item.id}:${item.audioVersion ?? 0}`;
+                let src = published
+                    ? trackAudioUrl(item.id, item.audioVersion)
+                    : blobCache.current.get(cacheKey);
+                if (!src) {
+                    src = await fetchTrackBlob(trackAudioUrl(item.id, item.audioVersion));
+                    blobCache.current.set(cacheKey, src);
+                }
+                let thumb: string | null = null;
+                if (item.hasCover) {
+                    const coverPath = trackCoverThumbUrl(item.id, item.coverVersion);
+                    thumb = published
+                        ? coverPath
+                        : (peekDraftCoverThumb(coverPath) ?? await loadDraftCoverThumb(coverPath).catch(() => null));
+                }
+                return toAdminQueueItem(item, src, thumb);
+            }));
+            const startIndex = Math.max(0, items.findIndex((item) => item.id === track.id));
+            musicPlayer.playQueue(items, startIndex, { autoAdvance: true });
         } catch (err) {
             setError(err instanceof Error ? err.message : 'Не удалось открыть файл.');
         }
+    };
+
+    /**
+     * Локальный файл из формы: один элемент очереди, без публичной статистики.
+     * @param source Blob предпросмотра
+     */
+    const previewLocal = (source: PlayerSource) => {
+        musicPlayer.playQueue([{
+            id: `preview:${source.src}`,
+            slug: null,
+            title: source.title,
+            credits: source.credits,
+            description: source.description,
+            coverUrl: source.coverUrl,
+            thumbUrl: source.coverUrl,
+            src: source.src,
+            listen: {},
+            revokeSrc: Boolean(source.revoke),
+        }], 0, { autoAdvance: false });
     };
 
     const confirmPending = async () => {
@@ -402,7 +446,7 @@ export const AdminMusicPage: React.FC = () => {
                     <PlusIcon className={css.addIcon} />
                 </button>
             </AppHeader>
-            <div className={css.body}>
+            <div className={musicPlayer.hasStarted ? `${css.body} ${css.bodyWithMini}` : css.body}>
                 <p className={css.lead}>
                     Черновик слышите вы. Гости увидят запись только после публикации.
                 </p>
@@ -432,17 +476,6 @@ export const AdminMusicPage: React.FC = () => {
                 </div>
 
                 {error && sheet === null ? <p ref={errorRef} className={css.error} role="alert">{error}</p> : null}
-
-                {player ? (
-                    <TrackPlayer
-                        title={player.title}
-                        credits={player.credits}
-                        description={player.description}
-                        coverUrl={player.coverUrl}
-                        src={player.src}
-                        playRequest={playRequest}
-                    />
-                ) : null}
 
                 {listEmpty ? (
                     <p className={css.empty}>{EMPTY_COPY[tab]}</p>
@@ -639,10 +672,9 @@ export const AdminMusicPage: React.FC = () => {
                     albums={albums}
                     error={error}
                     onError={setError}
-                    onPreview={setPlayer}
+                    onPreview={previewLocal}
                     onDone={() => {
                         closeSheet();
-                        setPlayer(null);
                         void load();
                     }}
                     onCancel={closeSheet}
