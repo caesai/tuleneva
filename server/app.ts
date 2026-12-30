@@ -113,6 +113,18 @@ const createApp = ({
         allowedHeaders: ['Content-Type', 'Authorization', 'X-Telegram-Init-Data'],
     }));
     app.use(express.json({ limit: '32kb' }));
+    // Защита от NoSQL-операторов ($ne, $gt и т.п.) во входящем JSON.
+    const hasDollarKey = (value: unknown): boolean => {
+        if (!value || typeof value !== 'object') return false;
+        if (Array.isArray(value)) return value.some(hasDollarKey);
+        return Object.entries(value).some(([k, v]) => k.startsWith('$') || hasDollarKey(v));
+    };
+    app.use((req, res, next) => {
+        if (hasDollarKey(req.body)) {
+            return res.status(400).json({ error: 'Invalid request payload' });
+        }
+        next();
+    });
 
 /**
  * @route GET /api/config
