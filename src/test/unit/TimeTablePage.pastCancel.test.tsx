@@ -121,7 +121,7 @@ const renderPage = () => render(
 const openBookingTab = async (user: ReturnType<typeof userEvent.setup>) => {
     await waitFor(() => {
         expect(screen.getByRole('tab', { name: 'Бронирование' })).toBeInTheDocument();
-    });
+    }, { timeout: 5000 });
     await user.click(screen.getByRole('tab', { name: 'Бронирование' }));
 };
 

@@ -9,6 +9,10 @@ module.exports = defineConfig({
         testTimeout: 30000,
         include: ['test/**/*.test.ts'],
         setupFiles: ['./test/setup.ts'],
+        coverage: {
+            include: ['**/*.ts'],
+            exclude: ['test/**', 'dist/**'],
+        },
     },
     resolve: {
         alias: {

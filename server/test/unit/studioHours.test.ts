@@ -27,6 +27,13 @@ describe('studioHours', () => {
         expect(isSlotInPast('01/01/2035', '14:00', new Date('2030-06-15T12:00:00Z'))).toBe(false);
     });
 
+    it('isSlotInPast treats the current Moscow hour as past and next hour as future', () => {
+        // 11:05 UTC = 14:05 Europe/Moscow
+        const now = new Date('2030-06-15T11:05:00.000Z');
+        expect(isSlotInPast('15/06/2030', '14:00', now)).toBe(true);
+        expect(isSlotInPast('15/06/2030', '15:00', now)).toBe(false);
+    });
+
     it('isStudioDayBeforeToday uses the Moscow calendar, not UTC', () => {
         // 22:30 UTC 5 ноября — уже 01:30 6 ноября в Москве
         const now = new Date('2026-11-05T22:30:00.000Z');

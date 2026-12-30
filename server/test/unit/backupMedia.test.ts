@@ -43,7 +43,8 @@ const archivePathFrom = (stdout: string): string => {
     return line.slice('Media backup written to '.length);
 };
 
-describe('backup-media.sh', () => {
+// Скрипт использует GNU tar (--transform) и GNU touch (-d), которых нет в BSD-утилитах macOS.
+describe.skipIf(process.platform === 'darwin')('backup-media.sh', () => {
     it('archives a real directory under its leaf name and restores the bytes', () => {
         const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tuleneva-backup-media-'));
         try {
