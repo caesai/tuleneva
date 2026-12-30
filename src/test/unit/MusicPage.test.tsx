@@ -779,6 +779,7 @@ describe('MusicPage', () => {
         expect(screen.queryByRole('region', { name: 'Мини-плеер' })).not.toBeInTheDocument();
         await user.click(await screen.findByRole('button', { name: 'Слушать: Ночь' }));
         expect(await screen.findByRole('region', { name: 'Мини-плеер' })).toBeInTheDocument();
+        expect(screen.getByRole('region', { name: 'Мини-плеер' })).toHaveTextContent('Ночь');
         const audio = document.querySelector('audio') as HTMLAudioElement;
         expect(audio.getAttribute('src')).toContain('/api/music/tracks/a/audio');
         await user.click(screen.getByRole('link', { name: 'Вся музыка' }));

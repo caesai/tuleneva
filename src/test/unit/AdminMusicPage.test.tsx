@@ -399,6 +399,7 @@ describe('AdminMusicPage', () => {
         renderAdmin();
         await user.click(await screen.findByRole('button', { name: 'Слушать Ночь' }));
         expect(await screen.findByRole('region', { name: 'Мини-плеер' })).toBeInTheDocument();
+        expect(screen.getByRole('region', { name: 'Мини-плеер' })).toHaveTextContent('Ночь');
         expect(document.querySelectorAll('audio')).toHaveLength(1);
         expect(document.querySelector('audio')?.getAttribute('src')).toContain('/api/music/tracks/t1/audio');
         document.querySelector('audio')?.dispatchEvent(new Event('play'));
@@ -411,6 +412,7 @@ describe('AdminMusicPage', () => {
 
         await user.click(screen.getByRole('button', { name: 'Следующая запись' }));
         expect(await screen.findByRole('button', { name: 'Пауза: День' })).toBeInTheDocument();
+        expect(screen.getByRole('region', { name: 'Мини-плеер' })).toHaveTextContent('День');
         expect(fetchTrackBlob).toHaveBeenCalledWith('/api/music/tracks/t2/audio?v=1');
         expect(document.querySelector('audio')?.getAttribute('src')).toBe('blob:draft-audio');
         document.querySelector('audio')?.dispatchEvent(new Event('play'));
