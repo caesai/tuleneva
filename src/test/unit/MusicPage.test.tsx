@@ -3,9 +3,11 @@
  */
 import { StrictMode } from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { MiniPlayer } from '@/components/MiniPlayer/MiniPlayer.tsx';
+import { MusicPlayerProvider } from '@/contexts/MusicPlayerContext.tsx';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
 import headerCss from '@/components/AppHeader/AppHeader.module.css';
 import css from '@/pages/MusicPage/MusicPage.module.css';
@@ -44,16 +46,19 @@ const renderMusic = (
 ) => {
     const tree = (
         <MemoryRouter initialEntries={[entry]}>
-            <PathProbe />
-            <Routes>
-                <Route element={<MusicPage />}>
-                    <Route path="/music" />
-                    <Route path="/music/track/:trackId" />
-                    <Route path="/music/:trackId" />
-                </Route>
-                <Route path="/music/album/:id" element={<MusicCollectionPage />} />
-                <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
-            </Routes>
+            <MusicPlayerProvider>
+                <PathProbe />
+                <Routes>
+                    <Route element={<MusicPage />}>
+                        <Route path="/music" />
+                        <Route path="/music/track/:trackId" />
+                        <Route path="/music/:trackId" />
+                    </Route>
+                    <Route path="/music/album/:id" element={<MusicCollectionPage />} />
+                    <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
+                </Routes>
+                <MiniPlayer />
+            </MusicPlayerProvider>
         </MemoryRouter>
     );
     return render(options?.strict ? <StrictMode>{tree}</StrictMode> : tree);
@@ -213,13 +218,14 @@ describe('MusicPage', () => {
         await user.click(screen.getByRole('button', { name: 'Слушать: Ночь' }));
         const audio = document.querySelector('audio');
         expect(audio?.getAttribute('src')).toContain('/api/music/tracks/a/audio');
-        expect(screen.getByRole('button', { name: 'Предыдущая запись' })).toBeDisabled();
+        const fullPlayer = screen.getByRole('region', { name: 'Плеер' });
+        expect(within(fullPlayer).getByRole('button', { name: 'Предыдущая запись' })).toBeDisabled();
 
-        await user.click(screen.getByRole('button', { name: 'Следующая запись' }));
+        await user.click(within(fullPlayer).getByRole('button', { name: 'Следующая запись' }));
         expect(audio?.getAttribute('src')).toContain('/api/music/tracks/b/audio');
-        expect(screen.getByRole('button', { name: 'Предыдущая запись' })).toBeEnabled();
+        expect(within(fullPlayer).getByRole('button', { name: 'Предыдущая запись' })).toBeEnabled();
 
-        await user.click(screen.getByRole('button', { name: 'Предыдущая запись' }));
+        await user.click(within(fullPlayer).getByRole('button', { name: 'Предыдущая запись' }));
         expect(audio?.getAttribute('src')).toContain('/api/music/tracks/a/audio');
         expect(vi.mocked(usePageMeta)).toHaveBeenCalledWith(expect.objectContaining({
             title: 'Север — Тюленева 25',
@@ -272,7 +278,7 @@ describe('MusicPage', () => {
         expect(screen.getByRole('img', { name: 'Обложка «Ночь»' })).toHaveAttribute('src', hero);
         expect(imageSrcs().filter((src) => src === hero)).toHaveLength(2);
 
-        await user.click(screen.getByRole('button', { name: 'Следующая запись' }));
+        await user.click(within(screen.getByRole('region', { name: 'Плеер' })).getByRole('button', { name: 'Следующая запись' }));
         expect(screen.getByRole('img', { name: 'Обложка «День»' })).toHaveAttribute(
             'src',
             '/api/music/tracks/b/display?v=4&w=1200',
@@ -530,7 +536,7 @@ describe('MusicPage', () => {
             audio.dispatchEvent(new Event('ended'));
             await Promise.resolve();
         });
-        expect(screen.getAllByRole('button', { name: 'Пауза: День' })).toHaveLength(2);
+        expect(screen.getAllByRole('button', { name: 'Пауза: День' })).toHaveLength(3);
         expect(audio.src).toContain('/api/music/tracks/b/audio');
         audio.dispatchEvent(new Event('play'));
         const bodies = eventBodies(fetchMock);
@@ -546,7 +552,7 @@ describe('MusicPage', () => {
             audio.dispatchEvent(new Event('ended'));
             await Promise.resolve();
         });
-        expect(screen.getAllByRole('button', { name: 'Слушать: День' })).toHaveLength(2);
+        expect(screen.getAllByRole('button', { name: 'Слушать: День' })).toHaveLength(3);
         expect(audio.src).toContain('/api/music/tracks/b/audio');
         expect(eventBodies(fetchMock).map((body) => `${body.type}:${body.trackId}`)).toEqual([
             'play_start:a',
@@ -569,7 +575,7 @@ describe('MusicPage', () => {
         renderMusic('/music/a');
         await user.click(await screen.findByRole('button', { name: 'Слушать: Ночь' }));
         await waitFor(() => {
-            expect(screen.getByRole('button', { name: 'Следующая запись' })).toBeEnabled();
+            expect(within(screen.getByRole('region', { name: 'Плеер' })).getByRole('button', { name: 'Следующая запись' })).toBeEnabled();
         });
         const audio = document.querySelector('audio') as HTMLAudioElement;
         audio.dispatchEvent(new Event('play'));
@@ -596,7 +602,7 @@ describe('MusicPage', () => {
         const { unmount } = renderMusic({ pathname: '/music/a', state: { fromCatalog: true } });
         await user.click(await screen.findByRole('button', { name: 'Слушать: Ночь' }));
         await waitFor(() => {
-            expect(screen.getByRole('button', { name: 'Следующая запись' })).toBeEnabled();
+            expect(within(screen.getByRole('region', { name: 'Плеер' })).getByRole('button', { name: 'Следующая запись' })).toBeEnabled();
         });
         const audio = document.querySelector('audio') as HTMLAudioElement;
         await act(async () => {
@@ -709,7 +715,7 @@ describe('MusicPage', () => {
         const second = await openAlbumTrack(objectId, 'kosmos');
         expect(vi.mocked(fetchPublishedTrack).mock.calls.map((call) => call[0])).toEqual([objectId]);
         const user = userEvent.setup();
-        await user.click(screen.getByRole('button', { name: 'Следующая запись' }));
+        await user.click(within(screen.getByRole('region', { name: 'Плеер' })).getByRole('button', { name: 'Следующая запись' }));
         expect(await screen.findByRole('heading', { name: 'День' })).toBeInTheDocument();
         expect(screen.queryByRole('heading', { name: 'Космос' })).not.toBeInTheDocument();
         expect(screen.queryByLabelText('Загрузка музыки')).not.toBeInTheDocument();
@@ -763,5 +769,22 @@ describe('MusicPage', () => {
         expect(screen.getByRole('button', { name: 'Слушать: Космос' })).toBeInTheDocument();
         expect(screen.queryByLabelText('Загрузка музыки')).not.toBeInTheDocument();
         expect(screen.getByTestId('music-path')).toHaveTextContent('/music/track/kosmos');
+    });
+
+    it('мини-полоса держит звук при переходе с альбома в каталог', async () => {
+        vi.mocked(fetchCollection).mockResolvedValue(albumOf());
+        vi.mocked(fetchMusicCatalog).mockResolvedValue({ collections: [], singles: [] });
+        const user = userEvent.setup();
+        renderMusic('/music/album/alb');
+        expect(screen.queryByRole('region', { name: 'Мини-плеер' })).not.toBeInTheDocument();
+        await user.click(await screen.findByRole('button', { name: 'Слушать: Ночь' }));
+        expect(await screen.findByRole('region', { name: 'Мини-плеер' })).toBeInTheDocument();
+        const audio = document.querySelector('audio') as HTMLAudioElement;
+        expect(audio.getAttribute('src')).toContain('/api/music/tracks/a/audio');
+        await user.click(screen.getByRole('link', { name: 'Вся музыка' }));
+        expect(await screen.findByText(/Пока здесь тихо/)).toBeInTheDocument();
+        expect(screen.getByRole('region', { name: 'Мини-плеер' })).toBeInTheDocument();
+        expect(document.querySelector('audio')?.getAttribute('src')).toContain('/api/music/tracks/a/audio');
+        expect(screen.getByRole('button', { name: 'Пауза: Ночь' })).toBeInTheDocument();
     });
 });

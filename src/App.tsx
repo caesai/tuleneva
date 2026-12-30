@@ -4,6 +4,7 @@
  * /admin/messages — письма с главной, только super_admin.
  * Сводка броней живёт отдельно от журнала аренды.
  * Статистика музыки — /admin/stats, графики не входят в первый чанк /music и /app.
+ * Публичная /music сидит в общей оболочке: один плеер на каталог, подборку и запись.
  */
 import React, { useEffect, useState, Suspense } from 'react';
 import { lazyWithRetry } from '@/boot/lazyWithRetry.ts';
@@ -50,6 +51,10 @@ const MusicPage = lazyWithRetry(() =>
 
 const MusicCollectionPage = lazyWithRetry(() =>
     import('@/pages/MusicPage/MusicCollectionPage.tsx').then((m) => ({ default: m.MusicCollectionPage })),
+);
+
+const MusicLayout = lazyWithRetry(() =>
+    import('@/pages/MusicPage/MusicLayout.tsx').then((m) => ({ default: m.MusicLayout })),
 );
 
 const AdminMusicPage = lazyWithRetry(() =>
@@ -300,13 +305,15 @@ const App: React.FC = () => {
                                 <Route path="/" element={<IndexPage />} />
                                 <Route path="/app" element={<TimeTablePage />} />
                                 <Route path="/app/rent" element={<RentPage />} />
-                                <Route element={<MusicPage />}>
-                                    <Route path="/music" />
-                                    <Route path="/music/track/:trackId" />
-                                    <Route path="/music/:trackId" />
+                                <Route element={<MusicLayout />}>
+                                    <Route element={<MusicPage />}>
+                                        <Route path="/music" />
+                                        <Route path="/music/track/:trackId" />
+                                        <Route path="/music/:trackId" />
+                                    </Route>
+                                    <Route path="/music/album/:id" element={<MusicCollectionPage />} />
+                                    <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
                                 </Route>
-                                <Route path="/music/album/:id" element={<MusicCollectionPage />} />
-                                <Route path="/music/playlist/:id" element={<MusicCollectionPage />} />
                                 <Route
                                     path="/admin"
                                     element={

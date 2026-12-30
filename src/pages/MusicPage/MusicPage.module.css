@@ -20,6 +20,14 @@
     line-height: 1.45;
 }
 
+.pageWithMini {
+    padding-bottom: calc(
+        88px
+        + max(env(safe-area-inset-bottom, 0px), var(--tg-viewport-safe-area-inset-bottom, 0px))
+        + var(--tg-viewport-content-safe-area-inset-bottom, 0px)
+    );
+}
+
 .title {
     margin: 0 0 16px;
     font-size: var(--heading);
