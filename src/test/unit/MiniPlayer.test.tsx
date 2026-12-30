@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Link, MemoryRouter, Route, Routes } from 'react-router-dom';
 import { MiniPlayer } from '@/components/MiniPlayer/MiniPlayer.tsx';
@@ -90,6 +90,36 @@ describe('MiniPlayer', () => {
         expect(await screen.findByRole('button', { name: 'Пауза: День' })).toBeInTheDocument();
         expect(document.querySelector('audio')?.getAttribute('src')).toContain('/api/music/tracks/b/audio');
         expect(screen.getByRole('button', { name: 'Следующая запись' })).toBeDisabled();
+        await user.click(screen.getByRole('button', { name: 'Предыдущая запись' }));
+        expect(await screen.findByRole('button', { name: 'Пауза: Ночь' })).toBeInTheDocument();
+        expect(document.querySelector('audio')?.getAttribute('src')).toContain('/api/music/tracks/a/audio');
+    });
+
+    it('перематывает ползунком и глушит звук', async () => {
+        const user = userEvent.setup();
+        render(
+            <MemoryRouter>
+                <MusicPlayerProvider>
+                    <Harness />
+                </MusicPlayerProvider>
+            </MemoryRouter>,
+        );
+        await user.click(screen.getByRole('button', { name: 'Старт очереди' }));
+        const audio = document.querySelector('audio') as HTMLAudioElement;
+        Object.defineProperty(audio, 'duration', { configurable: true, writable: true, value: 120 });
+        Object.defineProperty(audio, 'currentTime', { configurable: true, writable: true, value: 0 });
+        audio.dispatchEvent(new Event('loadedmetadata'));
+        const seek = await screen.findByRole('slider', { name: 'Позиция воспроизведения' });
+        expect(seek).toHaveAttribute('aria-valuetext', '0:00 из 2:00');
+        fireEvent.change(seek, { target: { value: '15' } });
+        expect(audio.currentTime).toBe(15);
+        expect(seek).toHaveAttribute('aria-valuetext', '0:15 из 2:00');
+        seek.focus();
+        await user.keyboard('{ArrowRight}');
+
+        await user.click(screen.getByRole('button', { name: 'Выключить звук' }));
+        expect(screen.getByRole('button', { name: 'Включить звук' })).toHaveAttribute('aria-pressed', 'true');
+        expect(screen.getByRole('slider', { name: 'Громкость' })).toHaveAttribute('aria-valuetext', 'Без звука');
     });
 
     it('держит полосу над индикатором Home и нижней панелью Telegram', () => {
@@ -100,6 +130,8 @@ describe('MiniPlayer', () => {
         expect(pageCss).toMatch(/pageWithMini/);
         expect(pageCss).toMatch(/safe-area-inset-bottom/);
         expect(miniCss).toMatch(/position:\s*fixed/);
+        expect(miniCss).toMatch(/@media \(min-width:\s*600px\)/);
+        expect(miniCss).toMatch(/\.volume\s*\{[^}]*display:\s*none/s);
     });
 });
 

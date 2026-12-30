@@ -4,7 +4,7 @@
  * /admin/messages — письма с главной, только super_admin.
  * Сводка броней живёт отдельно от журнала аренды.
  * Статистика музыки — /admin/stats, графики не входят в первый чанк /music и /app.
- * Публичная /music сидит в общей оболочке: один плеер на каталог, подборку и запись.
+ * Публичная /music и /admin/music сидят в оболочке общего плеера: мини-полоса держит управление при прокрутке.
  */
 import React, { useEffect, useState, Suspense } from 'react';
 import { lazyWithRetry } from '@/boot/lazyWithRetry.ts';
@@ -331,13 +331,14 @@ const App: React.FC = () => {
                                     }
                                 />
                                 <Route
-                                    path="/admin/music"
                                     element={
                                         <AdminRoute>
-                                            <AdminMusicPage />
+                                            <MusicLayout />
                                         </AdminRoute>
                                     }
-                                />
+                                >
+                                    <Route path="/admin/music" element={<AdminMusicPage />} />
+                                </Route>
                                 <Route
                                     path="/admin/stats"
                                     element={

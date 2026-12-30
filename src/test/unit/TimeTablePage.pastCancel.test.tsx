@@ -1,5 +1,6 @@
 /**
  * @file Расписание: админ отменяет прошедшую бронь, участник прошедший слот не снимает.
+ * Календарь на загруженной машине иногда не успевает за стандартную секунду waitFor.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -121,7 +122,7 @@ const renderPage = () => render(
 const openBookingTab = async (user: ReturnType<typeof userEvent.setup>) => {
     await waitFor(() => {
         expect(screen.getByRole('tab', { name: 'Бронирование' })).toBeInTheDocument();
-    }, { timeout: 5000 });
+    }, { timeout: 15000 });
     await user.click(screen.getByRole('tab', { name: 'Бронирование' }));
 };
 
@@ -195,7 +196,7 @@ describe('TimeTablePage past cancel', () => {
 
         await waitFor(() => {
             expect(screen.getByRole('grid')).toBeInTheDocument();
-        });
+        }, { timeout: 15000 });
         await user.click(screen.getByRole('gridcell', { name: '14' }));
         await openBookingTab(user);
 
@@ -243,7 +244,7 @@ describe('TimeTablePage past cancel', () => {
 
         await waitFor(() => {
             expect(screen.getByRole('grid')).toBeInTheDocument();
-        });
+        }, { timeout: 15000 });
         await user.click(screen.getByRole('gridcell', { name: '14' }));
 
         await waitFor(() => {

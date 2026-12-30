@@ -32,8 +32,10 @@ export interface MusicQueueItem {
     thumbUrl: string | null;
     /** Адрес MP3. */
     src: string;
-    /** Цель статистики. */
+    /** Цель статистики. Без trackId события не пишутся: так играет админский предпросмотр. */
     listen: ListenTarget;
+    /** blob: URL черновика или локального файла — снять при смене очереди. */
+    revokeSrc?: boolean;
 }
 
 /**

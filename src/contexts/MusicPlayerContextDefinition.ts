@@ -1,6 +1,5 @@
 /**
- * @file Контекст общего плеера публичной /music. Вне провайдера значение пустое:
- * админка держит свой локальный TrackPlayer.
+ * @file Контекст общего плеера /music и /admin/music. Вне провайдера значение пустое.
  */
 import { createContext } from 'react';
 import type { MusicQueueItem } from '@/music/musicQueue.ts';
@@ -73,7 +72,7 @@ export interface IMusicPlayerContext {
     setVolume: (value: number) => void;
     /** Кнопка звука. */
     toggleMute: () => void;
-    /** Стоп и очистка: уход с /music. */
+    /** Стоп и очистка: уход с /music или /admin/music. */
     stop: () => void;
 }
 
