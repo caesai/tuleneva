@@ -3,6 +3,7 @@
  * Конец записи сам включает следующую, если родитель передал `autoAdvance` и `nextSrc`.
  * Один `<audio>` не размонтируется: новый src ставится в обработчике `ended`, и сразу `play()`.
  * На публичной странице `listen` считает play_start и play_complete. В админке пропа нет — предпросмотр не идёт в статистику.
+ * Внутри MusicPlayerProvider своего `<audio>` нет: панель читает общий плеер, чтобы уход со страницы не рвал звук.
  */
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
@@ -18,6 +19,8 @@ import {
     VolumeOffIcon,
 } from '@/components/TrackPlayer/PlayerIcons.tsx';
 import { isPlaceholderCredit } from '@/pages/MusicPage/credits.ts';
+import { useOptionalMusicPlayer } from '@/hooks/useMusicPlayer.ts';
+import type { IMusicPlayerContext } from '@/contexts/MusicPlayerContextDefinition.ts';
 import css from './TrackPlayer.module.css';
 
 interface TrackPlayerProps {
@@ -61,6 +64,11 @@ interface TrackPlayerProps {
      * Без пропа события не пишутся.
      */
     listen?: ListenTarget | null;
+    /**
+     * Старт записи, которой сейчас нет в общем плеере.
+     * Нужен на странице чужой записи, пока звучит другая.
+     */
+    onRequestPlay?: () => void;
 }
 
 /**
@@ -91,10 +99,240 @@ const formatTime = (seconds: number): string => {
 
 /**
  * Плеер одной записи. Родитель не монтирует второй экземпляр.
+ * Внутри общего провайдера панель без своего audio.
  * @param props Метаданные, src и жест запуска
  * @returns Панель управления
  */
-export const TrackPlayer: React.FC<TrackPlayerProps> = ({
+export const TrackPlayer: React.FC<TrackPlayerProps> = (props) => {
+    const shared = useOptionalMusicPlayer();
+    if (shared) {
+        return <BoundTrackPlayer {...props} player={shared} />;
+    }
+    return <LocalTrackPlayer {...props} />;
+};
+
+/**
+ * Совпадает ли адрес очереди с пропом страницы.
+ * @param currentSrc Адрес общего плеера
+ * @param src Адрес панели
+ * @returns true, если это одна запись
+ */
+const sameSrc = (currentSrc: string | undefined, src: string | null): boolean => {
+    if (!currentSrc || !src) {
+        return false;
+    }
+    return currentSrc === src || currentSrc.endsWith(src) || src.endsWith(currentSrc);
+};
+
+interface BoundTrackPlayerProps extends TrackPlayerProps {
+    player: IMusicPlayerContext;
+}
+
+/**
+ * Полный плеер на общей сессии. Свой `<audio>` не создаёт и статистику не пишет.
+ * @param props Метаданные страницы и общий плеер
+ * @returns Панель
+ */
+const BoundTrackPlayer: React.FC<BoundTrackPlayerProps> = ({
+    title,
+    credits,
+    description,
+    coverUrl,
+    src,
+    hasPrevious = false,
+    hasNext = false,
+    onPlayingChange,
+    onPrevious,
+    onNext,
+    onRequestPlay,
+    player,
+}) => {
+    const active = sameSrc(player.current?.src, src);
+    const playing = active && player.playing;
+    const current = active ? player.currentTime : 0;
+    const duration = active ? player.duration : 0;
+    const mediaError = active && player.mediaError;
+    const volume = player.volume;
+    const muted = player.muted;
+    const volumeLabel = muted || volume === 0 ? 'Включить звук' : 'Выключить звук';
+    const [coverFailed, setCoverFailed] = useState(false);
+
+    useEffect(() => {
+        onPlayingChange?.(playing);
+    }, [onPlayingChange, playing]);
+
+    useEffect(() => {
+        setCoverFailed(false);
+    }, [coverUrl]);
+
+    /**
+     * Сдвигает позицию на delta секунд.
+     * @param delta Секунды, отрицательные — назад
+     */
+    const seekBy = (delta: number) => {
+        if (!active || !duration) {
+            return;
+        }
+        player.seek(Math.min(duration, Math.max(0, current + delta)));
+    };
+
+    const toggle = () => {
+        if (!src) {
+            return;
+        }
+        if (!active) {
+            onRequestPlay?.();
+            return;
+        }
+        player.toggle();
+    };
+
+    const onPlayerKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
+        if (event.target !== event.currentTarget) {
+            return;
+        }
+        if (event.key === 'ArrowRight') {
+            event.preventDefault();
+            seekBy(5);
+        }
+        if (event.key === 'ArrowLeft') {
+            event.preventDefault();
+            seekBy(-5);
+        }
+    };
+
+    return (
+        <section
+            id="music-full-player"
+            className={css.player}
+            aria-label="Плеер"
+            tabIndex={0}
+            onKeyDown={onPlayerKeyDown}
+        >
+            <div className={css.top}>
+                {coverUrl && !coverFailed ? (
+                    <FadeImg
+                        className={css.cover}
+                        src={coverUrl}
+                        alt={`Обложка «${title}»`}
+                        onError={() => setCoverFailed(true)}
+                    />
+                ) : (
+                    <span className={css.disc} aria-hidden="true">
+                        <MusicNoteIcon className={css.discIcon} />
+                    </span>
+                )}
+                <div className={css.meta}>
+                    <p className={css.title}>{title}</p>
+                    {isPlaceholderCredit(credits) ? null : (
+                        <p className={css.credits}>{credits}</p>
+                    )}
+                </div>
+            </div>
+            <div className={css.controls}>
+                {onPrevious && onNext ? (
+                    <button
+                        type="button"
+                        className={css.iconButton}
+                        onClick={onPrevious}
+                        disabled={!hasPrevious}
+                        aria-label="Предыдущая запись"
+                    >
+                        <PreviousIcon className={css.glyph} />
+                    </button>
+                ) : null}
+                <button
+                    type="button"
+                    className={css.play}
+                    onClick={toggle}
+                    disabled={!src}
+                    aria-pressed={playing}
+                    aria-label={playing ? `Пауза: ${title}` : `Слушать: ${title}`}
+                >
+                    {playing ? <PauseIcon className={css.glyph} /> : <PlayIcon className={css.glyph} />}
+                </button>
+                {onPrevious && onNext ? (
+                    <button
+                        type="button"
+                        className={css.iconButton}
+                        onClick={onNext}
+                        disabled={!hasNext}
+                        aria-label="Следующая запись"
+                    >
+                        <NextIcon className={css.glyph} />
+                    </button>
+                ) : null}
+                <div className={css.volumeControl}>
+                    <button
+                        type="button"
+                        className={css.iconButton}
+                        onClick={player.toggleMute}
+                        aria-label={volumeLabel}
+                        aria-pressed={muted || volume === 0}
+                    >
+                        {muted || volume === 0
+                            ? <VolumeOffIcon className={css.glyph} />
+                            : <VolumeIcon className={css.glyph} />}
+                    </button>
+                    <div className={css.volumePopover}>
+                        <input
+                            className={css.volume}
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={muted ? 0 : volume}
+                            style={{ '--fill': `${(muted ? 0 : volume) * 100}%` } as React.CSSProperties}
+                            aria-label="Громкость"
+                            aria-valuemin={0}
+                            aria-valuemax={100}
+                            aria-valuenow={Math.round((muted ? 0 : volume) * 100)}
+                            aria-valuetext={muted || volume === 0 ? 'Без звука' : `${Math.round(volume * 100)} процентов`}
+                            onChange={(event) => {
+                                player.setVolume(Number(event.target.value));
+                            }}
+                        />
+                    </div>
+                </div>
+            </div>
+            <div className={css.seekRow}>
+                <span className={css.time}>{formatTime(current)}</span>
+                <input
+                    className={css.seek}
+                    type="range"
+                    min={0}
+                    max={duration || 0}
+                    step={0.1}
+                    value={Number.isFinite(current) ? current : 0}
+                    style={{
+                        '--fill': `${duration ? Math.min(100, (current / duration) * 100) : 0}%`,
+                    } as React.CSSProperties}
+                    disabled={!duration}
+                    aria-label="Позиция воспроизведения"
+                    aria-valuemin={0}
+                    aria-valuemax={Math.floor(duration || 0)}
+                    aria-valuenow={Math.floor(current)}
+                    aria-valuetext={formatTime(current)}
+                    onChange={(event) => {
+                        player.seek(Number(event.target.value));
+                    }}
+                />
+                <span className={css.time}>{formatTime(duration)}</span>
+            </div>
+            {description ? <p className={css.description}>{description}</p> : null}
+            {mediaError ? (
+                <p className={css.error} role="alert">Не удалось воспроизвести запись.</p>
+            ) : null}
+        </section>
+    );
+};
+
+/**
+ * Локальный плеер админки: свой `<audio>`, без общей сессии /music.
+ * @param props Метаданные, src и жест запуска
+ * @returns Панель управления
+ */
+const LocalTrackPlayer: React.FC<TrackPlayerProps> = ({
     title,
     credits,
     description,
@@ -389,6 +627,7 @@ export const TrackPlayer: React.FC<TrackPlayerProps> = ({
 
     return (
         <section
+            id="music-full-player"
             className={css.player}
             aria-label="Плеер"
             tabIndex={0}

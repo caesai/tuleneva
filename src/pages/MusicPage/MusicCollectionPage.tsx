@@ -2,6 +2,7 @@
  * @file Страница альбома или плейлиста: обложка, текст и плеер по порядку подборки.
  * Крупный кадр — лёгкий WebP. Плеер берёт тот же адрес, если обложка записи та же.
  * Конец записи включает следующую в этом порядке и останавливается на последней.
+ * Звук держит общая оболочка /music: уход в каталог или на запись его не рвёт.
  * Назад и «Поделиться» живут в общей липкой шапке. У альбома там же «Скачать альбом».
  * «Скачать» одной записи — на каждой строке.
  * Прослушивание и шаринг пишут анонимную статистику с меткой источника.
@@ -21,9 +22,11 @@ import { CollectionSkeleton } from '@/components/Skeleton/layouts.tsx';
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { MUSIC_PAGE_META, toAbsoluteUrl, type IPageMeta } from '@/config/siteMeta.ts';
 import { collectionPublicPath } from '../../../shared/musicSlug.ts';
+import { useMusicPlayer } from '@/hooks/useMusicPlayer.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
 import { playerCoverUrl, useCoverDisplayWidth } from '@/music/coverDisplay.ts';
 import { captureListenSource, type ListenTarget } from '@/music/listenStats.ts';
+import { toQueueItem } from '@/music/musicQueue.ts';
 import type { IMusicCollection } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
@@ -44,6 +47,9 @@ export const MusicCollectionPage: React.FC = () => {
         ? 'playlist'
         : 'album';
     const displayWidth = useCoverDisplayWidth();
+    const player = useMusicPlayer();
+    const { current: currentTrack, prepareQueue } = player;
+    const currentTrackId = currentTrack?.id ?? null;
 
     useEffect(() => {
         captureListenSource(location.search);
@@ -53,9 +59,6 @@ export const MusicCollectionPage: React.FC = () => {
     const [error, setError] = useState<string | null>(null);
     const [reloadKey, setReloadKey] = useState(0);
     const [trackId, setTrackId] = useState<string | null>(null);
-    const [playRequest, setPlayRequest] = useState(0);
-    const [pauseRequest, setPauseRequest] = useState(0);
-    const [playing, setPlaying] = useState(false);
 
     const seenReload = useRef(-1);
     useEffect(() => {
@@ -99,13 +102,18 @@ export const MusicCollectionPage: React.FC = () => {
         };
     }, [collection, collectionType, id, reloadKey]);
 
-    const tracks = collection?.tracks ?? [];
-    const selected = tracks.find((track) => track.id === trackId) ?? null;
-    const selectedIndex = tracks.findIndex((track) => track.id === trackId);
+    const tracks = useMemo(() => collection?.tracks ?? [], [collection]);
+    const currentInCollection = Boolean(
+        currentTrack && tracks.some((track) => track.id === currentTrack.id),
+    );
+    const selectedId = currentInCollection ? currentTrack?.id ?? null : trackId;
+    const selected = tracks.find((track) => track.id === selectedId) ?? null;
+    const selectedIndex = tracks.findIndex((track) => track.id === selectedId);
     const nextTrack = selectedIndex >= 0 && selectedIndex < tracks.length - 1
         ? tracks[selectedIndex + 1]
         : null;
     const kindLabel = collection?.type === 'playlist' ? 'Плейлист' : 'Альбом';
+    const playing = Boolean(currentInCollection && player.playing);
 
     /**
      * Контекст статистики для записи внутри этой подборки.
@@ -117,6 +125,30 @@ export const MusicCollectionPage: React.FC = () => {
         albumId: collection?.type === 'album' ? collection.id : item.albumId ?? null,
         playlistId: collection?.type === 'playlist' ? collection.id : null,
     }), [collection]);
+
+    const queue = useMemo(() => {
+        if (!collection) {
+            return [];
+        }
+        return tracks.map((item) => toQueueItem(item, {
+            collection,
+            displayWidth,
+            listen: listenTarget(item),
+        }));
+    }, [collection, displayWidth, listenTarget, tracks]);
+
+    useEffect(() => {
+        if (!collection || queue.length === 0) {
+            return;
+        }
+        const currentIndex = currentTrackId
+            ? queue.findIndex((item) => item.id === currentTrackId)
+            : -1;
+        if (currentIndex >= 0) {
+            prepareQueue(queue, currentIndex, { autoAdvance: true });
+            setTrackId(queue[currentIndex].id);
+        }
+    }, [collection, currentTrackId, prepareQueue, queue]);
 
     const canonicalPath = collection && id && (collection.id === id || collection.slug === id)
         ? collectionPublicPath(collection.type, collection.slug || collection.id)
@@ -159,26 +191,36 @@ export const MusicCollectionPage: React.FC = () => {
      * @param nextId Идентификатор
      */
     const playTrack = useCallback((nextId: string) => {
-        setTrackId(nextId);
-        setPlayRequest((value) => value + 1);
-    }, []);
-
-    const advanceTrack = useCallback(() => {
-        if (nextTrack) {
-            setTrackId(nextTrack.id);
+        const nextIndex = queue.findIndex((item) => item.id === nextId);
+        if (nextIndex < 0) {
+            return;
         }
-    }, [nextTrack]);
+        setTrackId(nextId);
+        player.playQueue(queue, nextIndex, { autoAdvance: true });
+    }, [player, queue]);
 
     /**
      * Пауза, если эта запись уже звучит.
      * @param nextId Идентификатор
      */
     const pressRow = (nextId: string) => {
-        if (nextId === trackId && playing) {
-            setPauseRequest((value) => value + 1);
+        if (nextId === selectedId && playing) {
+            player.pause();
             return;
         }
         playTrack(nextId);
+    };
+
+    /**
+     * Выбирает строку и ставит файл на паузу, не обрывая чужую сессию без нужды.
+     * @param nextId Идентификатор
+     */
+    const selectTrack = (nextId: string) => {
+        const nextIndex = queue.findIndex((item) => item.id === nextId);
+        setTrackId(nextId);
+        if (nextIndex >= 0) {
+            player.loadQueue(queue, nextIndex, { autoAdvance: true });
+        }
     };
 
     return (
@@ -199,7 +241,7 @@ export const MusicCollectionPage: React.FC = () => {
                     </>
                 ) : null}
             </AppHeader>
-            <div className={css.page}>
+            <div className={player.hasStarted ? `${css.page} ${css.pageWithMini}` : css.page}>
 
             <SkeletonSlot
                 pending={loading && !collection}
@@ -237,14 +279,14 @@ export const MusicCollectionPage: React.FC = () => {
                     ) : (
                         <TrackRows
                             tracks={tracks}
-                            currentId={trackId}
+                            currentId={selectedId}
                             playing={playing}
                             fallbackCoverUrl={collection.hasCover ? collectionCoverThumbUrl(collection.id, collection.coverVersion) : null}
                             artworkFromId={collection.hasCover ? collection.id : null}
                             artworkCoverVersion={collection.hasCover ? collection.coverVersion : null}
                             albumTitle={collection.type === 'album' ? collection.title : null}
                             numberTracks={collection.type === 'album'}
-                            onSelect={setTrackId}
+                            onSelect={selectTrack}
                             onPress={pressRow}
                         />
                     )}
@@ -255,17 +297,12 @@ export const MusicCollectionPage: React.FC = () => {
                             description={selected.description}
                             coverUrl={playerCoverUrl(selected, collection, displayWidth)}
                             src={trackAudioUrl(selected.id, selected.audioVersion)}
-                            playRequest={playRequest}
-                            pauseRequest={pauseRequest}
+                            playRequest={0}
                             hasPrevious={selectedIndex > 0}
                             hasNext={nextTrack !== null}
-                            autoAdvance
-                            nextSrc={nextTrack ? trackAudioUrl(nextTrack.id, nextTrack.audioVersion) : null}
-                            nextListen={nextTrack ? listenTarget(nextTrack) : null}
-                            onPlayingChange={setPlaying}
                             onPrevious={() => playTrack(tracks[selectedIndex - 1].id)}
                             onNext={() => playTrack(tracks[selectedIndex + 1].id)}
-                            onAutoAdvance={advanceTrack}
+                            onRequestPlay={() => playTrack(selected.id)}
                             listen={listenTarget(selected)}
                         />
                     ) : null}

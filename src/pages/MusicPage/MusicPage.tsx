@@ -3,6 +3,7 @@
  * Плеер на записи берёт лёгкий WebP, не полный JPEG. Карточки каталога остаются на /cover.
  * Синглы — опубликованные записи, которых нет ни в одном опубликованном альбоме или плейлисте.
  * Прямая ссылка и `?track=` останавливаются в конце. Переход из каталога продолжает порядок альбома.
+ * Звук держит общая оболочка /music: каталог и соседняя запись его не останавливают.
  * Навигация — общая липкая шапка: логотип на каталоге, назад, «Скачать» и «Поделиться» на записи.
  * Старт, дослушивание и шаринг пишут анонимную статистику. Скачивание в неё не входит.
  */
@@ -23,9 +24,11 @@ import { CatalogSkeleton, TrackPageSkeleton } from '@/components/Skeleton/layout
 import { SkeletonSlot } from '@/components/Skeleton/SkeletonSlot.tsx';
 import { MUSIC_PAGE_META, toAbsoluteUrl, type IPageMeta } from '@/config/siteMeta.ts';
 import { collectionPublicPath, trackPublicPath } from '../../../shared/musicSlug.ts';
+import { useMusicPlayer } from '@/hooks/useMusicPlayer.ts';
 import { usePageMeta } from '@/hooks/usePageMeta.ts';
 import { useCoverDisplayWidth } from '@/music/coverDisplay.ts';
 import { captureListenSource } from '@/music/listenStats.ts';
+import { toQueueItem } from '@/music/musicQueue.ts';
 import type { IMusicCatalog, IMusicCollection, IMusicTrack } from '@/types/music.types.ts';
 import { AppHeader } from '@/components/AppHeader/AppHeader.tsx';
 import { MusicNoteIcon } from '@/components/Icons/Icons.tsx';
@@ -71,6 +74,13 @@ export const MusicPage: React.FC = () => {
     const navigate = useNavigate();
     const displayWidth = useCoverDisplayWidth();
     const location = useLocation();
+    const player = useMusicPlayer();
+    const {
+        current: currentTrack,
+        prepareQueue,
+        playQueue,
+        followGeneration,
+    } = player;
     const routeState = location.state as { play?: boolean; fromCatalog?: boolean } | null;
     const playOnOpen = Boolean(routeState?.play);
     const sharedTrack = new URLSearchParams(location.search).has('track');
@@ -88,8 +98,9 @@ export const MusicPage: React.FC = () => {
     const [settledView, setSettledView] = useState<string | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [reloadKey, setReloadKey] = useState(0);
-    const [playRequest, setPlayRequest] = useState(0);
     /** Уже загруженный экран. Смена hex → slug не сбрасывает плеер. */
+    const seenFollow = useRef<number | null>(null);
+    const openedPlay = useRef<string | null>(null);
     const loadedKey = useRef<string | null>(null);
     const loadedReload = useRef(0);
     /**
@@ -197,11 +208,76 @@ export const MusicPage: React.FC = () => {
         };
     }, [reloadKey, trackId]);
 
-    useEffect(() => {
-        if (playOnOpen && track && (track.id === trackId || track.slug === trackId)) {
-            setPlayRequest((value) => value + 1);
+    const order = useMemo(() => album?.tracks ?? [], [album]);
+    const pageListen = useMemo(() => (
+        track
+            ? { trackId: track.id, albumId: track.albumId ?? album?.id ?? null }
+            : null
+    ), [album?.id, track]);
+
+    const trackQueue = useMemo(() => {
+        if (!track || !pageListen) {
+            return [];
         }
-    }, [playOnOpen, track, trackId]);
+        if (order.length > 0) {
+            return order.map((item) => toQueueItem(item, {
+                collection: album,
+                displayWidth,
+                listen: {
+                    trackId: item.id,
+                    albumId: item.albumId ?? track.albumId ?? album?.id ?? null,
+                },
+            }));
+        }
+        return [toQueueItem(track, {
+            collection: album,
+            displayWidth,
+            listen: pageListen,
+        })];
+    }, [album, displayWidth, order, pageListen, track]);
+
+    useEffect(() => {
+        if (!track || trackQueue.length === 0) {
+            return;
+        }
+        const startIndex = Math.max(0, trackQueue.findIndex((item) => item.id === track.id));
+        prepareQueue(trackQueue, startIndex, { autoAdvance: continueList });
+    }, [continueList, prepareQueue, track, trackQueue]);
+
+    useEffect(() => {
+        if (!playOnOpen || !track || trackQueue.length === 0) {
+            return;
+        }
+        if (!(track.id === trackId || track.slug === trackId)) {
+            return;
+        }
+        if (openedPlay.current === track.id) {
+            return;
+        }
+        openedPlay.current = track.id;
+        const startIndex = Math.max(0, trackQueue.findIndex((item) => item.id === track.id));
+        playQueue(trackQueue, startIndex, { autoAdvance: continueList });
+    }, [continueList, playOnOpen, playQueue, track, trackId, trackQueue]);
+
+    useEffect(() => {
+        if (!trackId || !currentTrack) {
+            return;
+        }
+        if (seenFollow.current === null) {
+            seenFollow.current = followGeneration;
+            return;
+        }
+        if (followGeneration === seenFollow.current) {
+            return;
+        }
+        seenFollow.current = followGeneration;
+        if (currentTrack.id === track?.id || currentTrack.slug === trackId) {
+            return;
+        }
+        navigate(trackPublicPath(currentTrack.slug || currentTrack.id), {
+            state: location.state,
+        });
+    }, [currentTrack, followGeneration, location.state, navigate, track?.id, trackId]);
 
     const canonicalPath = track && trackId && (track.id === trackId || track.slug === trackId)
         ? trackPublicPath(track.slug || track.id)
@@ -232,7 +308,6 @@ export const MusicPage: React.FC = () => {
     }, [canonicalPath, track]);
     usePageMeta(pageMeta);
 
-    const order = album?.tracks ?? [];
     const selectedIndex = order.findIndex((item) => item.id === track?.id);
     const nextTrack = selectedIndex >= 0 && selectedIndex < order.length - 1
         ? order[selectedIndex + 1]
@@ -249,13 +324,6 @@ export const MusicPage: React.FC = () => {
             ?? (album?.tracks ?? []).find((row) => row.id === id);
         navigate(trackPublicPath(item?.slug || id), { state: { play, fromCatalog: true } });
     }, [album?.tracks, catalog.singles, navigate]);
-
-    const advanceTrack = useCallback(() => {
-        if (!nextTrack) {
-            return;
-        }
-        navigate(trackPublicPath(nextTrack.slug || nextTrack.id), { state: { fromCatalog: true } });
-    }, [navigate, nextTrack]);
 
     const quiet = catalog.collections.length === 0 && catalog.singles.length === 0;
     const viewKey = trackId ?? 'catalog';
@@ -292,7 +360,7 @@ export const MusicPage: React.FC = () => {
                     </>
                 ) : null}
             </AppHeader>
-            <div className={css.page}>
+            <div className={player.hasStarted ? `${css.page} ${css.pageWithMini}` : css.page}>
 
             <SkeletonSlot
                 pending={loading && settledView !== viewKey}
@@ -349,9 +417,20 @@ export const MusicPage: React.FC = () => {
                     <h2 className={css.sectionTitle}>Синглы</h2>
                     <TrackRows
                         tracks={catalog.singles}
-                        playing={false}
+                        currentId={currentTrack?.id ?? null}
+                        playing={player.playing}
                         onSelect={(id) => openTrack(id, false)}
-                        onPress={(id) => openTrack(id, true)}
+                        onPress={(id) => {
+                            if (id === currentTrack?.id && player.playing) {
+                                player.pause();
+                                return;
+                            }
+                            if (id === currentTrack?.id) {
+                                player.play();
+                                return;
+                            }
+                            openTrack(id, true);
+                        }}
                     />
                 </section>
             ) : null}
@@ -376,19 +455,15 @@ export const MusicPage: React.FC = () => {
                             ? trackCoverDisplayUrl(track.id, track.coverVersion, displayWidth)
                             : null}
                         src={trackAudioUrl(track.id, track.audioVersion)}
-                        playRequest={playRequest}
+                        playRequest={0}
                         hasPrevious={selectedIndex > 0}
                         hasNext={nextTrack !== null}
-                        autoAdvance={continueList}
-                        nextSrc={continueList && nextTrack
-                            ? trackAudioUrl(nextTrack.id, nextTrack.audioVersion)
-                            : null}
-                        nextListen={continueList && nextTrack
-                            ? { trackId: nextTrack.id, albumId: nextTrack.albumId ?? track.albumId ?? null }
-                            : null}
-                        onPrevious={() => openTrack(order[selectedIndex - 1].id, true)}
-                        onNext={() => openTrack(order[selectedIndex + 1].id, true)}
-                        onAutoAdvance={advanceTrack}
+                        onPrevious={() => player.previous()}
+                        onNext={() => player.next()}
+                        onRequestPlay={() => {
+                            const startIndex = Math.max(0, trackQueue.findIndex((item) => item.id === track.id));
+                            player.playQueue(trackQueue, startIndex, { autoAdvance: continueList });
+                        }}
                         listen={{ trackId: track.id, albumId: track.albumId ?? null }}
                     />
                 </>
